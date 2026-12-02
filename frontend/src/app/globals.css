@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+:root {
+  --ivory: #FAF9F6;
+  --paper: #FFFFFF;
+  --ink: #111111;
+  --slate: #5A5A5E;
+  --hairline: #E5E4DF;
+  --obsidian: #0A0A0C;
+  --surface: #121216;
+  --alabaster: #F4F4F0;
+  --brass: #C8A96A;
+  --precision-blue: #2563EB;
+}
+
+@theme inline {
+  --color-ivory: var(--ivory);
+  --color-paper: var(--paper);
+  --color-ink: var(--ink);
+  --color-slate-muted: var(--slate);
+  --color-hairline: var(--hairline);
+  --color-obsidian: var(--obsidian);
+  --color-surface: var(--surface);
+  --color-alabaster: var(--alabaster);
+  --color-brass: var(--brass);
+  --color-precision: var(--precision-blue);
+  --font-serif: var(--font-instrument-serif), Georgia, serif;
+  --font-sans: var(--font-inter), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), monospace;
+}
+
+html {
+  scroll-behavior: auto;
+  background-color: var(--ivory);
+  color: var(--ink);
+}
+
+body {
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-editorial {
+  font-family: var(--font-instrument-serif), Georgia, serif;
+  letter-spacing: -0.02em;
+}
+
+.font-mono-tech {
+  font-family: var(--font-jetbrains-mono), monospace;
+}
+
+.editorial-card {
+  border: 1px solid var(--hairline);
+  background: var(--paper);
+  transition: border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.editorial-card:hover {
+  border-color: #C8A96A;
+  box-shadow: 0 12px 32px -12px rgba(17, 17, 17, 0.08);
+}
+
+.obsidian-card {
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: var(--surface);
+  transition: border-color 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.obsidian-card:hover {
+  border-color: rgba(200, 169, 106, 0.45);
+}
+
+.studio-canvas-bg {
+  background-color: #0E0E12;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 120, 128, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(200, 169, 106, 0.6);
+}
