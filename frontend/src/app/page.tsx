@@ -2,513 +2,451 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
 import {
   ArrowRight,
   Check,
+  ChevronDown,
   Code2,
   Crop,
+  Download,
   FileText,
-  GraduationCap,
   Mic,
   ShieldCheck,
-  Terminal,
 } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
+import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
-import { SmoothScrollProvider } from '@/components/SmoothScrollProvider';
+import { PdfThumbnail } from '@/components/PdfThumbnail';
+import { Badge, Button, Card, Dialog } from '@/components/ui';
+import { api } from '@/lib/api';
 import { PUBLICATION_TEMPLATES } from '@/lib/templates';
+import { PublicationTemplate } from '@/lib/types';
 
-const EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+const FAQS = [
+  {
+    q: 'Do I own the generated paper and my code?',
+    a: 'Yes. You keep 100% ownership of your manuscript, diagrams, and uploaded code. We do not claim rights to your work or use your private repositories to train models.',
+  },
+  {
+    q: 'How does the originality check work?',
+    a: 'We measure n-gram overlap against any base paper you upload and check sentence cadence variety. These scores are helpful estimates before you submit to your college or journal portal—we never guarantee third-party detector results.',
+  },
+  {
+    q: 'Which universities and conferences accept these formats?',
+    a: 'Our templates follow standard IEEEtran, Springer LNCS, Elsevier, ACM SIGCONF, Nature Scientific Reports, MDPI, and university thesis layouts, and export to PDF, editable Word (.docx), and LaTeX (.tex) so you can adjust any college-specific cover page.',
+  },
+  {
+    q: 'What if I am not satisfied or my payment fails?',
+    a: 'If a technical error prevents compilation or an unlock fails, we issue a full refund within 5–7 business days. See our refund policy for complete details.',
+  },
+];
 
 export default function LandingPage() {
-  const [morphMode, setMorphMode] = useState<'code' | 'paper'>('paper');
-  const [activePublisher, setActivePublisher] = useState<string>('ALL');
-  const [snipPrompt, setSnipPrompt] = useState('Shorten by 3 lines & tighten math');
-  const [snipApplied, setSnipApplied] = useState(false);
+  const { profile } = useAuth();
+  const [publisherFilter, setPublisherFilter] = useState('ALL');
+  const [previewTpl, setPreviewTpl] = useState<PublicationTemplate | null>(null);
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
 
+  const startHref = profile ? '/new' : '/auth?next=/new';
   const publishers = ['ALL', 'IEEE', 'Elsevier', 'Springer', 'ACM', 'Nature Portfolio'];
-  const filteredTemplates =
-    activePublisher === 'ALL'
+  const visibleTemplates =
+    publisherFilter === 'ALL'
       ? PUBLICATION_TEMPLATES
-      : PUBLICATION_TEMPLATES.filter((t) => t.publisher === activePublisher);
+      : PUBLICATION_TEMPLATES.filter((t) => t.publisher === publisherFilter);
 
   return (
-    <SmoothScrollProvider>
-      <div className="min-h-screen bg-[#0A0A0C] text-[#F4F4F0]">
-        <Navbar theme="dark" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <Navbar />
 
-        {/* HERO: EDITORIAL OBSIDIAN CINEMATIC INTRO */}
-        <section className="relative overflow-hidden border-b border-white/10 pt-16 pb-24 sm:pt-24 sm:pb-32">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 opacity-30"
-            style={{
-              backgroundImage:
-                'radial-gradient(circle at 50% 0%, rgba(200,169,106,0.16), transparent 55%)',
-            }}
-          />
-
-          <div className="relative mx-auto max-w-7xl px-4 sm:px-8">
-            <motion.div
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.7, ease: EASE }}
-              className="mx-auto max-w-4xl text-center"
-            >
-              <div className="mb-6 inline-flex items-center gap-2.5 rounded-full border border-[#C8A96A]/35 bg-[#121216] px-4 py-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#C8A96A]" />
-                <span className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-                  Editorial Research Publishing Engine
-                </span>
-              </div>
-
-              <h1 className="font-editorial text-5xl leading-[1.02] tracking-tight text-[#F4F4F0] sm:text-7xl">
-                From Raw Code to{' '}
-                <span className="italic text-[#C8A96A]">Published Paper.</span>
-              </h1>
-
-              <p className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-[#F4F4F0]/70 sm:text-lg">
-                Ingest your GitHub repository and base reference PDF. Compile into 10 authentic
-                journal formats, refine any visual block with our Snipping-Tool editor, clear
-                plagiarism checks, and rehearse your Viva defense.
-              </p>
-
-              <div className="mt-9 flex flex-wrap items-center justify-center gap-4">
-                <Link
-                  href="/new"
-                  className="inline-flex items-center gap-2 rounded-md bg-[#C8A96A] px-6 py-3 text-sm font-medium text-[#0A0A0C] transition hover:bg-[#d8bb7f]"
-                >
-                  <span>Start Manuscript (Free Preview)</span>
+      {/* HERO */}
+      <section className="border-b border-[var(--border)] bg-[var(--surface)]">
+        <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
+          <div className="mx-auto max-w-3xl text-center">
+            <h1 className="font-display text-4xl leading-[1.08] font-medium tracking-tight text-[var(--text)] sm:text-6xl">
+              Turn your project into a publication-ready research paper
+            </h1>
+            <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[var(--text-muted)] sm:text-lg">
+              Upload your GitHub repo or ZIP archive, pick from 10 journal templates, refine any
+              paragraph right on the PDF, and practice your Viva defense.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+              <Link href={startHref}>
+                <Button size="lg">
+                  <span>Create your paper — free preview</span>
                   <ArrowRight className="h-4 w-4" />
-                </Link>
-                <Link
-                  href="/workspace/demo-ieee-transformer"
-                  className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-[#121216] px-6 py-3 text-sm font-medium text-[#F4F4F0] transition hover:border-[#C8A96A]/60"
-                >
-                  <Crop className="h-4 w-4 text-[#C8A96A]" />
-                  <span>Open Live Snipping Studio</span>
-                </Link>
-              </div>
-            </motion.div>
-
-            {/* INTERACTIVE REPO -> IEEE PDF MORPH SHOWCASE */}
-            <motion.div
-              initial={{ opacity: 0, y: 28 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.85, delay: 0.15, ease: EASE }}
-              className="mx-auto mt-16 max-w-5xl rounded-xl border border-white/10 bg-[#121216] p-3 shadow-2xl sm:p-5"
-            >
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-                <div className="flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#C8A96A]" />
-                  <span className="ml-2 font-mono-tech text-xs text-[#F4F4F0]/60">
-                    tensormesh-lite / IEEEtran (2-Column)
-                  </span>
-                </div>
-
-                <div className="inline-flex rounded-md border border-white/10 bg-[#0A0A0C] p-1">
-                  <button
-                    type="button"
-                    onClick={() => setMorphMode('code')}
-                    className={`flex items-center gap-1.5 rounded px-3 py-1 font-mono-tech text-xs transition ${
-                      morphMode === 'code'
-                        ? 'bg-white/10 text-[#F4F4F0]'
-                        : 'text-[#F4F4F0]/50 hover:text-[#F4F4F0]'
-                    }`}
-                  >
-                    <Code2 className="h-3.5 w-3.5" />
-                    <span>Raw Repo + Base PDF</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMorphMode('paper')}
-                    className={`flex items-center gap-1.5 rounded px-3 py-1 font-mono-tech text-xs transition ${
-                      morphMode === 'paper'
-                        ? 'bg-[#C8A96A] text-[#0A0A0C] font-medium'
-                        : 'text-[#F4F4F0]/50 hover:text-[#F4F4F0]'
-                    }`}
-                  >
-                    <FileText className="h-3.5 w-3.5" />
-                    <span>Compiled IEEE PDF</span>
-                  </button>
-                </div>
-              </div>
-
-              {morphMode === 'code' ? (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <div className="rounded-lg border border-white/10 bg-[#0A0A0C] p-5 font-mono-tech text-xs leading-relaxed text-[#F4F4F0]/80">
-                    <div className="mb-3 flex items-center gap-2 text-[#C8A96A]">
-                      <Terminal className="h-4 w-4" />
-                      <span>github.com/scholar/tensormesh-lite</span>
-                    </div>
-                    <pre className="overflow-x-auto text-[11px] text-[#F4F4F0]/75">{`├── core/partition_solver.py
-├── runtime/fp8_serializer.py
-├── benchmarks/jetson_orin_eval.py
-└── base_reference_2024.pdf (11 pages)
-
-def solve_optimal_cut(latencies, bw_mbps):
-    # Minimize edge + serialization + gateway delay
-    costs = [sum(latencies[:k]) + act_bytes(k)/bw_mbps
-             for k in range(1, len(latencies))]
-    return int(np.argmin(costs)) + 1`}</pre>
-                  </div>
-                  <div className="flex flex-col justify-between rounded-lg border border-white/10 bg-[#0A0A0C] p-5">
-                    <div>
-                      <p className="font-mono-tech text-[11px] uppercase tracking-wider text-[#C8A96A]">
-                        Ingestion Telemetry
-                      </p>
-                      <h3 className="mt-2 font-editorial text-2xl text-[#F4F4F0]">
-                        Architecture & Baselines Extracted
-                      </h3>
-                      <ul className="mt-4 space-y-2.5 text-xs text-[#F4F4F0]/75">
-                        <li className="flex items-center gap-2">
-                          <Check className="h-3.5 w-3.5 text-[#C8A96A]" />
-                          <span>14 core source files parsed (node_modules & binaries excluded)</span>
-                        </li>
-                        <li className="flex items-center gap-2">
-                          <Check className="h-3.5 w-3.5 text-[#C8A96A]" />
-                          <span>Base paper equations & comparative metrics indexed</span>
-                        </li>
-                        <li className="flex items-center gap-2">
-                          <Check className="h-3.5 w-3.5 text-[#C8A96A]" />
-                          <span>2 figure slots assigned (System Diagram + Latency Plot)</span>
-                        </li>
-                      </ul>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setMorphMode('paper')}
-                      className="mt-6 inline-flex items-center justify-center gap-2 rounded-md border border-[#C8A96A]/40 bg-[#C8A96A]/10 px-4 py-2 text-xs font-medium text-[#C8A96A] transition hover:bg-[#C8A96A]/20"
-                    >
-                      <span>Preview Compiled IEEEtran Output</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="rounded-lg border border-[#E5E4DF] bg-[#FFFFFF] p-6 text-[#111111] shadow-inner sm:p-8">
-                  <div className="mx-auto max-w-3xl">
-                    <div className="border-b border-[#E5E4DF] pb-4 text-center">
-                      <p className="font-mono-tech text-[10px] uppercase tracking-[0.2em] text-[#5A5A5E]">
-                        IEEE CONFERENCE PROCEEDINGS • IEEETRAN TWO-COLUMN
-                      </p>
-                      <h3 className="mt-2 font-serif text-xl font-bold leading-snug sm:text-2xl">
-                        TensorMesh-Lite: Telemetry-Driven Transformer Partitioning for
-                        Deterministic Edge Inference
-                      </h3>
-                      <p className="mt-1.5 text-xs italic text-[#5A5A5E]">
-                        Aarav Sharma, Priya Nair, Dr. R. Venkatesh — Dept. of Computer Science &
-                        Engineering
-                      </p>
-                    </div>
-
-                    <div className="mt-5 grid gap-6 text-[11.5px] leading-[1.55] sm:grid-cols-2">
-                      <div className="space-y-3 text-justify font-serif">
-                        <p>
-                          <strong className="italic">Abstract—</strong>Edge transformer deployment
-                          faces strict memory ceilings under fluctuating wireless links. We present
-                          TensorMesh-Lite, an online integer linear partition solver with FP8
-                          activation serialization that cuts p99 tail latency by 38.4%.
-                        </p>
-                        <p className="text-center text-[11px] font-bold tracking-wide">
-                          I. INTRODUCTION
-                        </p>
-                        <p>
-                          Distributed inference pipelines require deterministic latency guarantees
-                          across heterogeneous micro-NPUs and gateway nodes. Unlike static graph
-                          compilers [1], our runtime profiles activation entropy every 500 frames.
-                        </p>
-                      </div>
-                      <div className="space-y-3 text-justify font-serif">
-                        <p className="text-center text-[11px] font-bold tracking-wide">
-                          III. PARTITION FORMULATION
-                        </p>
-                        <div className="rounded border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-2 text-center font-mono-tech text-[10.5px] text-[#1E3A8A]">
-                          L(k) = Σ T_edge(i) + B_act(k)/R_link + Σ T_gw(j)
-                        </div>
-                        <p>
-                          Evaluated across four Jetson Orin Nano nodes over Wi-Fi 6, dynamic cuts
-                          preserved 29.8 FPS throughput under 4% packet loss while keeping top-1
-                          accuracy within 0.27% of FP16 baselines [2].
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </motion.div>
-          </div>
-        </section>
-
-        {/* ACADEMIC IVORY SECTION: 10 FAMOUS PUBLICATION TEMPLATES */}
-        <section id="templates" className="bg-[#FAF9F6] py-20 text-[#111111] sm:py-28">
-          <div className="mx-auto max-w-7xl px-4 sm:px-8">
-            <div className="flex flex-col justify-between gap-6 border-b border-[#E5E4DF] pb-8 md:flex-row md:items-end">
-              <div>
-                <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-                  Authentic Typesetting Catalog
-                </p>
-                <h2 className="mt-2 font-editorial text-4xl sm:text-5xl">
-                  10 Famous Publication Templates
-                </h2>
-                <p className="mt-3 max-w-xl text-sm text-[#5A5A5E]">
-                  Every manuscript compiles to genuine LaTeX (<code className="font-mono-tech">.tex</code>),
-                  high-DPI PDF, and editable Word (<code className="font-mono-tech">.docx</code>) with
-                  publisher-verified column geometry.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {publishers.map((pub) => (
-                  <button
-                    key={pub}
-                    type="button"
-                    onClick={() => setActivePublisher(pub)}
-                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition ${
-                      activePublisher === pub
-                        ? 'border-[#111111] bg-[#111111] text-[#FAF9F6]'
-                        : 'border-[#E5E4DF] bg-white text-[#5A5A5E] hover:border-[#111111]/40'
-                    }`}
-                  >
-                    {pub}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredTemplates.map((tpl) => (
-                <div key={tpl.id} className="editorial-card flex flex-col justify-between rounded-xl p-6">
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#5A5A5E]">
-                        {tpl.publisher} • {tpl.columns === 2 ? '2-Column' : '1-Column'}
-                      </span>
-                      <span className="rounded-full border border-[#C8A96A]/40 bg-[#C8A96A]/10 px-2.5 py-0.5 font-mono-tech text-[10px] text-[#854D0E]">
-                        {tpl.badge}
-                      </span>
-                    </div>
-                    <h3 className="mt-3 font-editorial text-2xl text-[#111111]">{tpl.name}</h3>
-                    <p className="mt-2 text-xs leading-relaxed text-[#5A5A5E]">
-                      {tpl.description}
-                    </p>
-                  </div>
-
-                  <div className="mt-5 flex items-center justify-between border-t border-[#E5E4DF] pt-4">
-                    <code className="truncate font-mono-tech text-[10px] text-[#5A5A5E]">
-                      {tpl.document_class}
-                    </code>
-                    <Link
-                      href={`/new?template=${tpl.id}`}
-                      className="ml-3 shrink-0 font-mono-tech text-[11px] font-medium text-[#111111] underline decoration-[#C8A96A] underline-offset-4 hover:text-[#2563EB]"
-                    >
-                      Use →
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* SNIPPING-TOOL VISUAL EDITOR & PLAGIARISM SHIELD */}
-        <section className="border-t border-[#E5E4DF] bg-[#FFFFFF] py-20 text-[#111111] sm:py-28">
-          <div className="mx-auto grid max-w-7xl gap-14 px-4 sm:px-8 lg:grid-cols-2 lg:items-center">
-            <div className="rounded-xl border border-[#E5E4DF] bg-[#0A0A0C] p-6 text-[#F4F4F0] shadow-xl">
-              <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
-                <div className="flex items-center gap-2">
-                  <Crop className="h-4 w-4 text-[#2563EB]" />
-                  <span className="font-mono-tech text-xs">Visual Snipping-Tool Overlay</span>
-                </div>
-                <span className="rounded bg-[#2563EB]/20 px-2 py-0.5 font-mono-tech text-[10px] text-[#93C5FD]">
-                  Block: blk_sec_3
-                </span>
-              </div>
-
-              <div className="relative rounded-lg border border-white/10 bg-white p-5 text-[#111111]">
-                <p className="font-serif text-xs font-bold">
-                  III. SYSTEM ARCHITECTURE & METHODOLOGY
-                </p>
-                <div className="relative mt-2 rounded border-2 border-[#2563EB] bg-[#2563EB]/5 p-3">
-                  <span className="absolute -top-2.5 left-2 rounded bg-[#2563EB] px-1.5 py-0.5 font-mono-tech text-[9px] text-white">
-                    SELECTED REGION (x:0.12 y:0.41)
-                  </span>
-                  <p className="font-serif text-[11.5px] leading-relaxed text-[#111111]">
-                    {snipApplied
-                      ? 'The TensorMesh-Lite scheduler decouples NPU telemetry profiling, integer-linear cut selection (k*), and zero-copy FP8 gRPC activation streaming to bound tail delay.'
-                      : 'The TensorMesh-Lite runtime comprises three decoupled planes: (a) a Telemetry Profiler monitoring NPU queue depth and Wi-Fi RTT, (b) an Integer Linear Partition Solver that selects the optimal cut index k*, and (c) an FP8 Activation Serializer over zero-copy gRPC streams across heterogeneous compute links.'}
-                  </p>
-                </div>
-
-                <div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg border border-[#E5E4DF] bg-[#FAF9F6] p-2.5">
-                  <input
-                    value={snipPrompt}
-                    onChange={(e) => setSnipPrompt(e.target.value)}
-                    className="flex-1 bg-transparent px-2 text-xs text-[#111111] outline-none"
-                    placeholder="What should we fix here?"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setSnipApplied((v) => !v)}
-                    className="rounded bg-[#2563EB] px-3 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#1d4ed8]"
-                  >
-                    {snipApplied ? 'Reset Diff' : 'Apply Surgical Patch'}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-6">
-              <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-                Precision Coordinate-to-Source Mapping
-              </p>
-              <h2 className="font-editorial text-4xl leading-tight sm:text-5xl">
-                Draw a box over any flaw. Patch only that block.
-              </h2>
-              <p className="text-sm leading-relaxed text-[#5A5A5E] sm:text-base">
-                Never regenerate an entire 6-page manuscript just to tighten one paragraph or fix
-                an equation. IEEEfy maps every visual bounding box on the compiled PDF straight to
-                its LaTeX block ID and surgically patches only what you highlighted.
-              </p>
-
-              <div className="grid gap-4 pt-2 sm:grid-cols-2">
-                <div className="rounded-lg border border-[#E5E4DF] bg-[#FAF9F6] p-4">
-                  <ShieldCheck className="h-5 w-5 text-[#C8A96A]" />
-                  <h4 className="mt-2 font-medium text-[#111111]">Antigravity Shield</h4>
-                  <p className="mt-1 text-xs text-[#5A5A5E]">
-                    Multi-pass syntactic humanization + TF-IDF similarity check drops overlap and AI
-                    risk below 10%.
-                  </p>
-                </div>
-                <div className="rounded-lg border border-[#E5E4DF] bg-[#FAF9F6] p-4">
-                  <Mic className="h-5 w-5 text-[#C8A96A]" />
-                  <h4 className="mt-2 font-medium text-[#111111]">Viva Prep Studio</h4>
-                  <p className="mt-1 text-xs text-[#5A5A5E]">
-                    30 tricky external-panel questions, defense cheat-sheet, and interactive Mock
-                    Viva grading.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* TRANSPARENT STUDENT-FIRST PRICING STRIP */}
-        <section className="border-t border-[#E5E4DF] bg-[#FAF9F6] py-20 text-[#111111] sm:py-24">
-          <div className="mx-auto max-w-7xl px-4 sm:px-8">
-            <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-              <div>
-                <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-                  Student-First Pay-As-You-Go (INR)
-                </p>
-                <h2 className="mt-2 font-editorial text-4xl sm:text-5xl">
-                  Built for a B.Tech team of 4 at ~₹50/student.
-                </h2>
-              </div>
-              <Link
-                href="/pricing"
-                className="inline-flex items-center gap-2 rounded-md border border-[#111111] px-4 py-2.5 text-xs font-medium text-[#111111] transition hover:bg-[#111111] hover:text-white"
-              >
-                <span>View Full Pricing & UPI Checkout</span>
-                <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+              <Link href="/sample">
+                <Button variant="secondary" size="lg">
+                  <FileText className="h-4 w-4" />
+                  <span>See a sample paper</span>
+                </Button>
               </Link>
             </div>
+          </div>
 
-            <div className="mt-10 grid gap-5 md:grid-cols-4">
-              {[
-                {
-                  name: 'Free Hook',
-                  price: '₹0',
-                  sub: 'Preview & Outline',
-                  items: ['Repo + Base PDF ingestion', 'Structured script & slots', 'Page 1 watermarked preview'],
-                },
-                {
-                  name: 'Base Paper',
-                  price: '₹199',
-                  sub: 'Up to 6 Pages',
-                  highlight: true,
-                  items: ['Any of the 10 templates', 'Snipping-Tool visual editor', 'Clean PDF + DOCX + LaTeX ZIP'],
-                },
-                {
-                  name: 'Antigravity Shield',
-                  price: '₹99',
-                  sub: 'Per Paper',
-                  items: ['Multi-pass humanization', 'Base-paper similarity check', '<10% AI-score target'],
-                },
-                {
-                  name: 'Viva Studio',
-                  price: '₹300 / ₹499',
-                  sub: 'Solo / Team of 4',
-                  items: ['30 tricky panel questions', 'Architecture cheat-sheet', 'Live graded mock Viva'],
-                },
-              ].map((tier) => (
-                <div
-                  key={tier.name}
-                  className={`flex flex-col justify-between rounded-xl border p-6 ${
-                    tier.highlight
-                      ? 'border-[#111111] bg-[#111111] text-[#F4F4F0]'
-                      : 'border-[#E5E4DF] bg-white text-[#111111]'
+          {/* BEFORE -> AFTER REAL COMPILED PDF */}
+          <div className="mx-auto mt-14 grid max-w-5xl gap-6 rounded-[16px] border border-[var(--border)] bg-[var(--bg)] p-4 sm:p-6 lg:grid-cols-12 lg:items-center">
+            <div className="space-y-4 lg:col-span-6">
+              <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-muted)]">
+                <Code2 className="h-4 w-4 text-[var(--accent)]" />
+                <span>Your project files + short description</span>
+              </div>
+              <pre className="font-code overflow-x-auto rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 text-xs leading-relaxed text-[var(--text)]">{`tensormesh-lite/
+├── core/partition_solver.py
+├── runtime/fp8_serializer.py
+├── benchmarks/jetson_eval.py
+└── base_reference_2024.pdf
+
++ "Reduces edge transformer p99 latency
+   by 38.4% on Jetson Orin Nano nodes."`}</pre>
+              <ul className="space-y-2 text-sm text-[var(--text-muted)]">
+                <li className="flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                  <span>Reads source files automatically (skips node_modules)</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                  <span>Formats equations, figures, and bibliography</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <Check className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                  <span>Exports to PDF, LaTeX (.zip), and Word (.docx)</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="lg:col-span-6">
+              <div className="mb-2 flex items-center justify-between text-xs text-[var(--text-muted)]">
+                <span>Compiled PDF output (IEEE Conference)</span>
+                <Link href="/sample" className="font-medium text-[var(--accent)] hover:underline">
+                  Full sample →
+                </Link>
+              </div>
+              <PdfThumbnail
+                pdfUrl={api.pdfUrl('demo-ieee-transformer')}
+                alt="Actual compiled IEEE conference PDF generated by IEEEfy"
+                className="max-h-[420px] shadow-[var(--shadow-md)]"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* HOW IT WORKS IN 4 STEPS */}
+      <section id="how-it-works" className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+        <div className="max-w-2xl">
+          <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+            From code to submission in 4 steps
+          </h2>
+          <p className="mt-2 text-base text-[var(--text-muted)]">
+            A clear workflow built for final-year B.Tech teams, M.Tech theses, and PhD drafts.
+          </p>
+        </div>
+
+        <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            {
+              step: '1',
+              title: 'Add project details',
+              desc: 'Paste a public GitHub URL or drop a ZIP archive, plus an optional base PDF.',
+            },
+            {
+              step: '2',
+              title: 'Pick a template',
+              desc: 'Choose IEEE, Springer, Elsevier, ACM, Nature, MDPI, or University Thesis.',
+            },
+            {
+              step: '3',
+              title: 'Edit outline & figures',
+              desc: 'Reorder sections, upload your screenshots for free, or generate clean diagrams.',
+            },
+            {
+              step: '4',
+              title: 'Refine & export',
+              desc: 'Draw a box over any part of the PDF to rewrite it, run originality check, and export.',
+            },
+          ].map((item) => (
+            <Card key={item.step} className="p-5">
+              <span className="tabular-nums inline-flex h-7 w-7 items-center justify-center rounded-full bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent)]">
+                {item.step}
+              </span>
+              <h3 className="mt-4 text-base font-semibold">{item.title}</h3>
+              <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-muted)]">{item.desc}</p>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      {/* TEMPLATE GALLERY WITH REAL PDF THUMBNAILS */}
+      <section className="border-y border-[var(--border)] bg-[var(--surface)] py-16 sm:py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-end">
+            <div>
+              <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                10 academic templates
+              </h2>
+              <p className="mt-2 text-base text-[var(--text-muted)]">
+                Click any template to inspect a real compiled PDF page.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {publishers.map((pub) => (
+                <button
+                  key={pub}
+                  type="button"
+                  onClick={() => setPublisherFilter(pub)}
+                  className={`min-h-[36px] rounded-[8px] border px-3 text-xs font-medium transition ${
+                    publisherFilter === pub
+                      ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                      : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
                   }`}
                 >
-                  <div>
-                    <p
-                      className={`font-mono-tech text-[10px] uppercase tracking-widest ${
-                        tier.highlight ? 'text-[#C8A96A]' : 'text-[#5A5A5E]'
-                      }`}
-                    >
-                      {tier.sub}
-                    </p>
-                    <h3 className="mt-2 font-editorial text-2xl">{tier.name}</h3>
-                    <p className="mt-3 font-editorial text-4xl">{tier.price}</p>
-                    <ul className="mt-5 space-y-2 text-xs opacity-85">
-                      {tier.items.map((it) => (
-                        <li key={it} className="flex items-start gap-2">
-                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C8A96A]" />
-                          <span>{it}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  <Link
-                    href="/new"
-                    className={`mt-6 inline-flex items-center justify-center rounded-md px-4 py-2 text-xs font-medium transition ${
-                      tier.highlight
-                        ? 'bg-[#C8A96A] text-[#0A0A0C] hover:bg-[#d8bb7f]'
-                        : 'border border-[#E5E4DF] bg-[#FAF9F6] text-[#111111] hover:border-[#111111]'
-                    }`}
-                  >
-                    Launch Wizard
-                  </Link>
-                </div>
+                  {pub === 'ALL' ? 'All formats' : pub}
+                </button>
               ))}
             </div>
           </div>
-        </section>
 
-        {/* INSTITUTIONAL HOD BANNER */}
-        <section className="border-t border-white/10 bg-[#0A0A0C] py-16 text-[#F4F4F0]">
-          <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-8 px-4 sm:px-8 md:flex-row md:items-center">
-            <div className="max-w-2xl">
-              <div className="flex items-center gap-2 font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-                <GraduationCap className="h-4 w-4" />
-                <span>For HODs, Principals & Research Deans</span>
-              </div>
-              <h3 className="mt-2 font-editorial text-3xl sm:text-4xl">
-                Equip your entire engineering department with standardized IEEE & Scopus compliance.
-              </h3>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleTemplates.map((tpl) => (
+              <Card key={tpl.id} className="flex flex-col justify-between p-4">
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTpl(tpl)}
+                    className="block w-full text-left"
+                  >
+                    <PdfThumbnail
+                      pdfUrl={api.templateSamplePdfUrl(tpl.id)}
+                      alt={`${tpl.name} PDF preview`}
+                      className="max-h-48"
+                    />
+                  </button>
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--text-muted)]">
+                      {tpl.publisher} • {tpl.columns === 2 ? '2-column' : '1-column'}
+                    </span>
+                    <Badge>{tpl.badge}</Badge>
+                  </div>
+                  <h3 className="mt-1.5 text-base font-semibold">{tpl.name}</h3>
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-[var(--border)] pt-3 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTpl(tpl)}
+                    className="font-medium text-[var(--text)] hover:text-[var(--accent)]"
+                  >
+                    Preview PDF
+                  </button>
+                  <Link
+                    href={profile ? `/new?template=${tpl.id}` : `/auth?next=${encodeURIComponent(`/new?template=${tpl.id}`)}`}
+                    className="font-medium text-[var(--accent)] hover:underline"
+                  >
+                    Use template →
+                  </Link>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* CORE FEATURES */}
+      <section className="mx-auto max-w-7xl px-4 py-16 sm:px-6 sm:py-20 lg:px-8">
+        <div className="grid gap-6 md:grid-cols-3">
+          <Card className="p-6">
+            <Crop className="h-5 w-5 text-[var(--accent)]" />
+            <h3 className="mt-4 text-lg font-semibold">Edit this part</h3>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
+              Draw a box over any paragraph on the PDF preview and ask AI to rewrite just that
+              section. Review the before-and-after diff and undo anytime.
+            </p>
+          </Card>
+
+          <Card className="p-6">
+            <ShieldCheck className="h-5 w-5 text-[var(--accent)]" />
+            <h3 className="mt-4 text-lg font-semibold">Originality check</h3>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
+              Check estimated overlap against your reference PDF and run a rewriting pass for
+              clearer, varied academic phrasing before your review.
+            </p>
+          </Card>
+
+          <Card className="p-6">
+            <Mic className="h-5 w-5 text-[var(--accent)]" />
+            <h3 className="mt-4 text-lg font-semibold">Viva prep studio</h3>
+            <p className="mt-2 text-sm leading-relaxed text-[var(--text-muted)]">
+              Get 30 likely examiner questions from your own code and paper, a 60-second
+              cheat-sheet, flashcards, and a timed mock viva with voice answers.
+            </p>
+          </Card>
+        </div>
+      </section>
+
+      {/* PRICING SUMMARY */}
+      <section className="border-y border-[var(--border)] bg-[var(--surface)] py-16 sm:py-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div>
+              <h2 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+                Pay per paper, in INR
+              </h2>
+              <p className="mt-2 text-base text-[var(--text-muted)]">
+                No monthly subscription. Preview your outline and Page 1 free before paying.
+              </p>
             </div>
-            <Link
-              href="/institution"
-              className="inline-flex shrink-0 items-center gap-2 rounded-md border border-[#C8A96A]/50 bg-[#121216] px-5 py-3 text-sm font-medium text-[#C8A96A] transition hover:bg-[#C8A96A] hover:text-[#0A0A0C]"
-            >
-              <span>Open Institutional Portal</span>
-              <ArrowRight className="h-4 w-4" />
+            <Link href="/pricing">
+              <Button variant="secondary">See full pricing &amp; bundles</Button>
             </Link>
           </div>
-        </section>
-      </div>
-    </SmoothScrollProvider>
+
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                name: 'Free preview',
+                price: '₹0',
+                note: 'Outline + watermarked preview',
+                points: ['GitHub / ZIP / PDF reading', 'Editable section outline', 'Page 1 preview'],
+              },
+              {
+                name: 'Full paper',
+                price: '₹199',
+                note: 'Up to 6 pages (~₹50 each for 4)',
+                featured: true,
+                points: ['All 10 templates', 'Box-select PDF editing', 'Clean PDF, Word & LaTeX ZIP'],
+              },
+              {
+                name: 'Originality pass',
+                price: '₹99',
+                note: 'Per paper',
+                points: ['Multi-pass phrasing rewrite', 'Overlap & cadence estimate', 'Unlimited re-runs'],
+              },
+              {
+                name: 'Viva prep',
+                price: '₹300 / ₹499',
+                note: 'Solo / Team of 4',
+                points: ['30 panel questions', '60-sec cheat-sheet', 'Timed mock viva + grading'],
+              },
+            ].map((tier) => (
+              <Card
+                key={tier.name}
+                className={`flex flex-col justify-between p-6 ${
+                  tier.featured ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : ''
+                }`}
+              >
+                <div>
+                  <p className="text-sm font-semibold">{tier.name}</p>
+                  <p className="tabular-nums mt-2 text-3xl font-semibold">{tier.price}</p>
+                  <p className="mt-1 text-xs text-[var(--text-muted)]">{tier.note}</p>
+                  <ul className="mt-5 space-y-2 text-sm text-[var(--text-muted)]">
+                    {tier.points.map((pt) => (
+                      <li key={pt} className="flex items-start gap-2">
+                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
+                        <span>{pt}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Link href={startHref} className="mt-6 block">
+                  <Button variant={tier.featured ? 'primary' : 'secondary'} className="w-full">
+                    Start free preview
+                  </Button>
+                </Link>
+              </Card>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ */}
+      <section className="mx-auto max-w-4xl px-4 py-16 sm:px-6 sm:py-20">
+        <h2 className="text-center text-3xl font-semibold tracking-tight">
+          Frequently asked questions
+        </h2>
+        <div className="mt-8 space-y-3">
+          {FAQS.map((item, idx) => {
+            const open = openFaq === idx;
+            return (
+              <Card key={item.q} className="overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setOpenFaq(open ? null : idx)}
+                  aria-expanded={open}
+                  className="flex min-h-[52px] w-full items-center justify-between gap-4 px-5 py-3.5 text-left text-sm font-semibold"
+                >
+                  <span>{item.q}</span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-[var(--text-muted)] transition-transform ${
+                      open ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {open && (
+                  <p className="border-t border-[var(--border)] px-5 py-4 text-sm leading-relaxed text-[var(--text-muted)]">
+                    {item.a}
+                  </p>
+                )}
+              </Card>
+            );
+          })}
+        </div>
+
+        {/* Institution CTA */}
+        <Card className="mt-12 flex flex-col items-start justify-between gap-6 p-6 sm:flex-row sm:items-center sm:p-8">
+          <div>
+            <h3 className="text-xl font-semibold">Ordering for an engineering department?</h3>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Bulk student seats, department review visibility, and faculty support for HODs and
+              principals.
+            </p>
+          </div>
+          <Link href="/institution" className="shrink-0">
+            <Button variant="secondary">For colleges &amp; HODs →</Button>
+          </Link>
+        </Card>
+      </section>
+
+      <Footer />
+
+      <Dialog
+        open={Boolean(previewTpl)}
+        onClose={() => setPreviewTpl(null)}
+        title={previewTpl?.name || 'Template preview'}
+        description={previewTpl?.description}
+        maxWidth="max-w-2xl"
+      >
+        {previewTpl && (
+          <div className="space-y-4">
+            <PdfThumbnail
+              pdfUrl={api.templateSamplePdfUrl(previewTpl.id)}
+              alt={`Sample page for ${previewTpl.name}`}
+            />
+            <div className="flex flex-wrap justify-between gap-3">
+              <a
+                href={api.templateSamplePdfUrl(previewTpl.id)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Button variant="secondary">
+                  <Download className="h-4 w-4" />
+                  <span>Download sample PDF</span>
+                </Button>
+              </a>
+              <Link
+                href={
+                  profile
+                    ? `/new?template=${previewTpl.id}`
+                    : `/auth?next=${encodeURIComponent(`/new?template=${previewTpl.id}`)}`
+                }
+              >
+                <Button>Use this template</Button>
+              </Link>
+            </div>
+          </div>
+        )}
+      </Dialog>
+    </div>
   );
 }

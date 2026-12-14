@@ -7,6 +7,7 @@ export interface UserProfile {
   role: UserRole;
   institution_name?: string;
   credits_balance?: number;
+  onboarding_completed?: boolean;
 }
 
 export interface PublicationTemplate {
@@ -94,6 +95,18 @@ export interface VivaData {
   questions: VivaQuestion[];
 }
 
+export interface TransactionRecord {
+  id: string;
+  user_id: string;
+  project_id?: string | null;
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  amount_inr: number;
+  item_type: string;
+  status: string;
+  created_at: string;
+}
+
 export interface Project {
   id: string;
   user_id: string;
@@ -133,4 +146,3 @@ export interface Project {
   created_at: string;
   updated_at: string;
 }
-

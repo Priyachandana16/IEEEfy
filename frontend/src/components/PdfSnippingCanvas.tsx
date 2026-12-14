@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Crop, Loader2, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Loader2, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { SourceMapBox } from '@/lib/types';
 
 interface PdfSnippingCanvasProps {
   pdfUrl: string;
   sourceMap: SourceMapBox[];
-  snipMode: boolean;
+  editMode: boolean;
   activeBlockId?: string | null;
   patching: boolean;
   onPatchSubmit: (payload: {
@@ -15,7 +15,9 @@ interface PdfSnippingCanvasProps {
     bounding_box: { x: number; y: number; width: number; height: number };
     user_prompt: string;
     block_id?: string;
+    section_label?: string;
   }) => Promise<void>;
+  externalZoomDelta?: number;
 }
 
 interface SelectionRect {
@@ -26,33 +28,75 @@ interface SelectionRect {
   height: number;
 }
 
-const QUICK_CHIPS = [
-  'Make more technical',
-  'Shorten by 3 lines',
-  'Fix column alignment',
-  'Add mathematical rigor',
+const QUICK_ACTIONS = [
+  'Make clearer',
+  'More technical',
+  'Shorter',
+  'Fix grammar',
+  'Add citation',
 ];
 
 export function PdfSnippingCanvas({
   pdfUrl,
   sourceMap,
-  snipMode,
+  editMode,
   activeBlockId,
   patching,
   onPatchSubmit,
+  externalZoomDelta = 0,
 }: PdfSnippingCanvasProps) {
   const [numPages, setNumPages] = useState(0);
-  const [scale, setScale] = useState(1.22);
+  const [zoomMultiplier, setZoomMultiplier] = useState(1); // 1 = fit-to-width
+  const [fitScale, setFitScale] = useState(1);
   const [loadingPdf, setLoadingPdf] = useState(true);
   const [pdfError, setPdfError] = useState('');
 
-  // Dragging state
   const [dragStart, setDragStart] = useState<{ page: number; x: number; y: number } | null>(null);
   const [selection, setSelection] = useState<SelectionRect | null>(null);
   const [prompt, setPrompt] = useState('');
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const pageCanvasRefs = useRef<Record<number, HTMLCanvasElement | null>>({});
-  const pdfDocRef = useRef<unknown>(null);
+  const pdfDocRef = useRef<{
+    numPages: number;
+    getPage: (n: number) => Promise<{
+      getViewport: (opts: { scale: number }) => { width: number; height: number };
+      render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: unknown }) => {
+        promise: Promise<void>;
+      };
+    }>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (externalZoomDelta !== 0) {
+      setZoomMultiplier((z) =>
+        Math.max(0.65, Math.min(1.75, Number((z + externalZoomDelta).toFixed(2))))
+      );
+    }
+  }, [externalZoomDelta]);
+
+  // Measure container width so default PDF always fits without horizontal cropping
+  useEffect(() => {
+    const updateFitScale = async () => {
+      const doc = pdfDocRef.current;
+      const el = containerRef.current;
+      if (!doc || !el) return;
+      try {
+        const page = await doc.getPage(1);
+        const vp = page.getViewport({ scale: 1 });
+        const availableWidth = Math.max(280, el.clientWidth - 40);
+        // Cap max width on ultra-wide monitors at 760px for crisp readability
+        const targetWidth = Math.min(760, availableWidth);
+        setFitScale(targetWidth / vp.width);
+      } catch {
+        // ignore resize errors
+      }
+    };
+
+    updateFitScale();
+    window.addEventListener('resize', updateFitScale);
+    return () => window.removeEventListener('resize', updateFitScale);
+  }, [numPages]);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,14 +106,13 @@ export function PdfSnippingCanvas({
       try {
         const pdfjs = await import('pdfjs-dist');
         pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-        const loadingTask = pdfjs.getDocument({ url: pdfUrl });
-        const doc = await loadingTask.promise;
+        const doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
         if (cancelled) return;
-        pdfDocRef.current = doc;
+        pdfDocRef.current = doc as unknown as typeof pdfDocRef.current;
         setNumPages(doc.numPages);
       } catch (err) {
         if (!cancelled) {
-          setPdfError(err instanceof Error ? err.message : 'Unable to render compiled PDF');
+          setPdfError(err instanceof Error ? err.message : 'Unable to load compiled PDF.');
         }
       } finally {
         if (!cancelled) setLoadingPdf(false);
@@ -84,23 +127,19 @@ export function PdfSnippingCanvas({
   useEffect(() => {
     let cancelled = false;
     async function renderPages() {
-      const doc = pdfDocRef.current as {
-        numPages: number;
-        getPage: (n: number) => Promise<{
-          getViewport: (opts: { scale: number }) => { width: number; height: number };
-          render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: unknown }) => { promise: Promise<void> };
-        }>;
-      } | null;
-      if (!doc || numPages === 0) return;
+      const doc = pdfDocRef.current;
+      if (!doc || numPages === 0 || !fitScale) return;
 
+      const effectiveScale = fitScale * zoomMultiplier;
       const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+
       for (let p = 1; p <= numPages; p++) {
         if (cancelled) return;
         const canvas = pageCanvasRefs.current[p];
         if (!canvas) continue;
         const page = await doc.getPage(p);
-        const viewport = page.getViewport({ scale });
-        const outputViewport = page.getViewport({ scale: scale * dpr });
+        const viewport = page.getViewport({ scale: effectiveScale });
+        const outputViewport = page.getViewport({ scale: effectiveScale * dpr });
         canvas.width = Math.floor(outputViewport.width);
         canvas.height = Math.floor(outputViewport.height);
         canvas.style.width = `${Math.floor(viewport.width)}px`;
@@ -114,7 +153,7 @@ export function PdfSnippingCanvas({
     return () => {
       cancelled = true;
     };
-  }, [numPages, scale, pdfUrl]);
+  }, [numPages, fitScale, zoomMultiplier, pdfUrl]);
 
   const getRelativePoint = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -124,31 +163,32 @@ export function PdfSnippingCanvas({
   };
 
   const handleMouseDown = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if (!snipMode || patching) return;
+    if (!editMode || patching) return;
     const pt = getRelativePoint(e);
     setDragStart({ page, x: pt.x, y: pt.y });
-    setSelection({ page, x: pt.x, y: pt.y, width: 0.005, height: 0.005 });
+    setSelection({ page, x: pt.x, y: pt.y, width: 0.01, height: 0.01 });
     setPrompt('');
   };
 
   const handleMouseMove = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if (!dragStart || dragStart.page !== page || !snipMode) return;
+    if (!dragStart || dragStart.page !== page || !editMode) return;
     const pt = getRelativePoint(e);
-    const x = Math.min(dragStart.x, pt.x);
-    const y = Math.min(dragStart.y, pt.y);
-    const width = Math.abs(pt.x - dragStart.x);
-    const height = Math.abs(pt.y - dragStart.y);
-    setSelection({ page, x, y, width, height });
+    setSelection({
+      page,
+      x: Math.min(dragStart.x, pt.x),
+      y: Math.min(dragStart.y, pt.y),
+      width: Math.abs(pt.x - dragStart.x),
+      height: Math.abs(pt.y - dragStart.y),
+    });
   };
 
   const handleMouseUp = () => {
     if (!dragStart) return;
     setDragStart(null);
     if (selection && selection.width < 0.02 && selection.height < 0.02) {
-      // Treat tiny click as targeting the block under cursor
       setSelection({
         ...selection,
-        width: 0.16,
+        width: 0.22,
         height: 0.08,
       });
     }
@@ -177,8 +217,8 @@ export function PdfSnippingCanvas({
 
   const matchedBox = findBestMatchedBox(selection);
 
-  const submitPatch = async () => {
-    if (!selection || !prompt.trim()) return;
+  const submitInstruction = async (instructionText: string) => {
+    if (!selection || !instructionText.trim()) return;
     await onPatchSubmit({
       page_number: selection.page,
       bounding_box: {
@@ -187,8 +227,9 @@ export function PdfSnippingCanvas({
         width: Number(selection.width.toFixed(4)),
         height: Number(selection.height.toFixed(4)),
       },
-      user_prompt: prompt.trim(),
+      user_prompt: instructionText.trim(),
       block_id: matchedBox?.block_id,
+      section_label: matchedBox?.label,
     });
     setSelection(null);
     setPrompt('');
@@ -196,73 +237,80 @@ export function PdfSnippingCanvas({
 
   return (
     <div className="flex h-full flex-col">
-      {/* Canvas Zoom & Snip Status Bar */}
-      <div className="flex items-center justify-between border-b border-white/10 bg-[#121216] px-4 py-2 text-xs text-[#F4F4F0]">
-        <div className="flex items-center gap-2.5">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 font-mono-tech text-[11px] ${
-              snipMode
-                ? 'bg-[#2563EB] text-white'
-                : 'border border-white/15 bg-white/5 text-[#F4F4F0]/75'
-            }`}
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span>{snipMode ? 'Snip Mode Active — Drag a box on any page' : 'Inspect Mode'}</span>
-          </span>
-          <span className="hidden font-mono-tech text-[11px] text-[#F4F4F0]/50 sm:inline">
-            {numPages > 0 ? `${numPages} compiled pages` : 'Loading document...'}
-          </span>
+      {/* Toolbar */}
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs sm:px-4">
+        <div className="min-w-0">
+          {editMode ? (
+            <p className="truncate font-medium text-[var(--accent)]">
+              Select &amp; edit active — drag a box over any section to rewrite it
+            </p>
+          ) : (
+            <p className="truncate text-[var(--text-muted)]">
+              {numPages > 0 ? `${numPages} pages • Fit to width` : 'Loading document...'}
+            </p>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.15).toFixed(2))))}
-            className="rounded border border-white/10 bg-white/5 p-1.5 hover:border-[#C8A96A]/50"
-            title="Zoom Out"
+            onClick={() => setZoomMultiplier((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+            aria-label="Zoom out"
+            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-subtle)]"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
-          <span className="w-12 text-center font-mono-tech text-[11px] text-[#F4F4F0]/80">
-            {Math.round(scale * 100)}%
-          </span>
           <button
             type="button"
-            onClick={() => setScale((s) => Math.min(2.0, Number((s + 0.15).toFixed(2))))}
-            className="rounded border border-white/10 bg-white/5 p-1.5 hover:border-[#C8A96A]/50"
-            title="Zoom In"
+            onClick={() => setZoomMultiplier(1)}
+            className="tabular-nums rounded-lg px-2 py-1 text-xs font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+            title="Reset to fit width"
+          >
+            {Math.round(zoomMultiplier * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomMultiplier((z) => Math.min(1.75, Number((z + 0.15).toFixed(2))))}
+            aria-label="Zoom in"
+            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-subtle)]"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Scrollable PDF Pages */}
-      <div className="studio-canvas-bg relative flex-1 overflow-y-auto px-4 py-8">
+      {/* PDF Pages Area */}
+      <div
+        ref={containerRef}
+        className="studio-canvas-bg relative flex-1 overflow-auto px-3 py-6 sm:px-5"
+      >
         {loadingPdf && (
-          <div className="flex h-64 items-center justify-center gap-2 font-mono-tech text-xs text-[#F4F4F0]/70">
-            <Loader2 className="h-4 w-4 animate-spin text-[#C8A96A]" />
-            <span>Rendering high-DPI PDF canvas...</span>
+          <div className="flex h-64 items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[var(--accent)]" />
+            <span>Rendering PDF pages...</span>
           </div>
         )}
 
         {pdfError && (
-          <div className="mx-auto max-w-md rounded-lg border border-red-400/30 bg-red-950/50 p-4 text-xs text-red-200">
+          <div className="mx-auto max-w-md rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-[var(--danger)]">
             {pdfError}
           </div>
         )}
 
-        <div className="mx-auto flex flex-col items-center gap-8">
+        <div className="mx-auto flex flex-col items-center gap-6">
           {Array.from({ length: numPages }, (_, i) => i + 1).map((pageNum) => {
             const pageBoxes = sourceMap.filter((b) => b.page === pageNum);
             const activeSel = selection?.page === pageNum ? selection : null;
+
+            // Clamp anchored popover vertically so selections near the bottom flip UP cleanly
+            const placeAbove = activeSel ? activeSel.y + activeSel.height > 0.62 : false;
 
             return (
               <div
                 key={`${pdfUrl}-${pageNum}`}
                 id={`pdf-page-${pageNum}`}
-                className={`relative select-none rounded shadow-[0_24px_60px_-12px_rgba(0,0,0,0.75)] ${
-                  snipMode ? 'cursor-crosshair' : 'cursor-default'
+                className={`relative select-none rounded-md border border-[var(--border)] bg-white shadow-[var(--shadow-md)] ${
+                  editMode ? 'cursor-crosshair' : 'cursor-default'
                 }`}
                 onMouseDown={(e) => handleMouseDown(pageNum, e)}
                 onMouseMove={(e) => handleMouseMove(pageNum, e)}
@@ -272,17 +320,17 @@ export function PdfSnippingCanvas({
                   ref={(el) => {
                     pageCanvasRefs.current[pageNum] = el;
                   }}
-                  className="block rounded bg-white"
+                  className="block rounded-md bg-white"
                 />
 
-                {/* Active Outline Block Highlight */}
+                {/* Active outline section highlight */}
                 {activeBlockId &&
                   pageBoxes
                     .filter((b) => b.block_id === activeBlockId)
                     .map((b, idx) => (
                       <div
                         key={`${b.block_id}-${idx}`}
-                        className="pointer-events-none absolute rounded border border-[#C8A96A] bg-[#C8A96A]/10"
+                        className="pointer-events-none absolute rounded border-2 border-[var(--accent)]/60 bg-[var(--accent)]/8"
                         style={{
                           left: `${b.x * 100}%`,
                           top: `${b.y * 100}%`,
@@ -292,10 +340,10 @@ export function PdfSnippingCanvas({
                       />
                     ))}
 
-                {/* Precision Blue Snipping-Tool Selection Box */}
+                {/* Dragged selection box */}
                 {activeSel && (
                   <div
-                    className="pointer-events-none absolute rounded border-2 border-[#2563EB] bg-[#2563EB]/12 shadow-[0_0_0_1px_rgba(255,255,255,0.4)]"
+                    className="pointer-events-none absolute rounded border-2 border-[var(--accent)] bg-[var(--accent)]/10"
                     style={{
                       left: `${activeSel.x * 100}%`,
                       top: `${activeSel.y * 100}%`,
@@ -303,44 +351,49 @@ export function PdfSnippingCanvas({
                       height: `${activeSel.height * 100}%`,
                     }}
                   >
-                    <span className="absolute -top-5 left-0 rounded bg-[#2563EB] px-1.5 py-0.5 font-mono-tech text-[9px] font-medium whitespace-nowrap text-white">
-                      {matchedBox ? `${matchedBox.label} (${matchedBox.block_id})` : `Page ${pageNum} Region`}
+                    <span className="absolute -top-6 left-0 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white shadow-sm">
+                      {matchedBox ? matchedBox.label : `Page ${pageNum}`}
                     </span>
                   </div>
                 )}
 
-                {/* Floating Command Bar when selection finished */}
+                {/* Viewport-clamped Popover */}
                 {activeSel && !dragStart && (
                   <div
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="absolute z-30 w-80 rounded-xl border border-[#2563EB]/40 bg-[#121216]/95 p-3.5 text-[#F4F4F0] shadow-2xl backdrop-blur-md"
+                    className="absolute z-30 w-[min(340px,92%)] rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 text-[var(--text)] shadow-[var(--shadow-md)]"
                     style={{
-                      left: `${Math.min(58, Math.max(4, activeSel.x * 100))}%`,
-                      top: `${Math.min(76, (activeSel.y + activeSel.height) * 100 + 2)}%`,
+                      left: `${Math.max(4, Math.min(54, activeSel.x * 100))}%`,
+                      ...(placeAbove
+                        ? { bottom: `${Math.max(6, (1 - activeSel.y) * 100 + 2)}%` }
+                        : { top: `${Math.min(72, (activeSel.y + activeSel.height) * 100 + 2)}%` }),
                     }}
                   >
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#93C5FD]">
-                        What should we fix here?
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-[var(--text)]">
+                        Edit {matchedBox ? matchedBox.label : `Page ${pageNum}`}
                       </span>
                       <button
                         type="button"
                         onClick={() => setSelection(null)}
-                        className="rounded p-0.5 text-[#F4F4F0]/50 hover:text-white"
+                        aria-label="Cancel selection"
+                        className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
 
+                    {/* Quick actions submit immediately */}
                     <div className="mb-2.5 flex flex-wrap gap-1.5">
-                      {QUICK_CHIPS.map((chip) => (
+                      {QUICK_ACTIONS.map((action) => (
                         <button
-                          key={chip}
+                          key={action}
                           type="button"
-                          onClick={() => setPrompt(chip)}
-                          className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-[#F4F4F0]/80 hover:border-[#2563EB] hover:text-white"
+                          disabled={patching}
+                          onClick={() => submitInstruction(action)}
+                          className="rounded-full border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text)] transition hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-50"
                         >
-                          {chip}
+                          {action}
                         </button>
                       ))}
                     </div>
@@ -353,30 +406,30 @@ export function PdfSnippingCanvas({
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
-                            submitPatch();
+                            submitInstruction(prompt);
                           }
                         }}
-                        placeholder="e.g. Tighten equation & cite [2]..."
-                        className="flex-1 rounded-md border border-white/15 bg-[#0A0A0C] px-2.5 py-1.5 text-xs text-white outline-none focus:border-[#2563EB]"
+                        placeholder="Describe what to change..."
+                        className="min-h-[38px] flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                       />
                       <button
                         type="button"
                         disabled={patching || !prompt.trim()}
-                        onClick={submitPatch}
-                        className="inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#1d4ed8] disabled:opacity-50"
+                        onClick={() => submitInstruction(prompt)}
+                        className="inline-flex min-h-[38px] items-center gap-1 rounded-[8px] bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                       >
                         {patching ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
                           <Sparkles className="h-3.5 w-3.5" />
                         )}
-                        <span>Patch</span>
+                        <span>Apply</span>
                       </button>
                     </div>
                   </div>
                 )}
 
-                <span className="absolute right-2 bottom-2 rounded bg-black/65 px-2 py-0.5 font-mono-tech text-[10px] text-white/80">
+                <span className="tabular-nums absolute right-2.5 bottom-2.5 rounded bg-black/70 px-2 py-0.5 text-[11px] font-medium text-white">
                   Page {pageNum}
                 </span>
               </div>
@@ -387,4 +440,3 @@ export function PdfSnippingCanvas({
     </div>
   );
 }
-

@@ -1,17 +1,20 @@
 import type { Metadata } from 'next';
-import { Instrument_Serif, Inter, JetBrains_Mono } from 'next/font/google';
+import { Inter, JetBrains_Mono, Newsreader } from 'next/font/google';
+import { AuthProvider } from '@/components/AuthProvider';
+import { ThemeProvider } from '@/components/ThemeProvider';
+import { ToastProvider } from '@/components/ui';
 import './globals.css';
-
-const instrumentSerif = Instrument_Serif({
-  subsets: ['latin'],
-  weight: ['400'],
-  style: ['normal', 'italic'],
-  variable: '--font-instrument-serif',
-});
 
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
+});
+
+const newsreader = Newsreader({
+  subsets: ['latin'],
+  weight: ['400', '500'],
+  style: ['normal', 'italic'],
+  variable: '--font-newsreader',
 });
 
 const jetbrainsMono = JetBrains_Mono({
@@ -20,9 +23,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'IEEEfy — From Raw Code to Published Paper',
+  title: 'IEEEfy — Turn your project into a publication-ready research paper',
   description:
-    'Editorial AI research publishing platform for engineering students, PhD scholars, and university departments. Compile 10 journal formats, edit visually with Snipping-Tool AI, clear plagiarism, and defend your Viva.',
+    'Convert your GitHub repository or source archive into formatted IEEE, Springer, Elsevier, ACM, and thesis papers. Export PDF, LaTeX, and Word, and prepare for your Viva.',
 };
 
 export default function RootLayout({
@@ -33,10 +36,15 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${instrumentSerif.variable} ${inter.variable} ${jetbrainsMono.variable}`}
+      suppressHydrationWarning
+      className={`${inter.variable} ${newsreader.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen antialiased selection:bg-[#C8A96A]/25 selection:text-current">
-        {children}
+      <body className="min-h-screen bg-[var(--bg)] text-[var(--text)] antialiased">
+        <ThemeProvider>
+          <ToastProvider>
+            <AuthProvider>{children}</AuthProvider>
+          </ToastProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

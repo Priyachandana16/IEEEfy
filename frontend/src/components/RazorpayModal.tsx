@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, CreditCard, Lock, ShieldCheck, Smartphone, X } from 'lucide-react';
+import Link from 'next/link';
+import { CheckCircle2, CreditCard, Lock, Receipt, ShieldCheck, Smartphone } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
+import { Button, Dialog, Input } from '@/components/ui';
 import { api } from '@/lib/api';
-import { Project } from '@/lib/types';
+import { Project, TransactionRecord } from '@/lib/types';
 
 export type PaymentItemType =
   | 'base_paper'
@@ -22,8 +24,9 @@ interface RazorpayModalProps {
   quantity?: number;
   title: string;
   description: string;
+  unlocks: string[];
   amountInr: number;
-  onSuccess: (updatedProject?: Project) => void;
+  onSuccess: (updatedProject?: Project, tx?: TransactionRecord) => void;
 }
 
 declare global {
@@ -40,33 +43,39 @@ export function RazorpayModal({
   quantity = 1,
   title,
   description,
+  unlocks,
   amountInr,
   onSuccess,
 }: RazorpayModalProps) {
+  const { profile } = useAuth();
   const [method, setMethod] = useState<'upi' | 'card'>('upi');
-  const [upiId, setUpiId] = useState('scholar@okaxis');
+  const [upiId, setUpiId] = useState('');
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
-  const [done, setDone] = useState(false);
+  const [receipt, setReceipt] = useState<TransactionRecord | null>(null);
 
   const handlePay = async () => {
     setError('');
+    if (method === 'upi' && upiId.trim() && !upiId.includes('@')) {
+      setError('Enter a valid UPI ID (for example, name@okaxis) or leave it blank to use UPI app selection.');
+      return;
+    }
     setProcessing(true);
     try {
       const order = await api.createOrder({
         project_id: projectId,
+        user_id: profile?.id || 'guest',
         item_type: itemType,
         quantity,
       });
 
       if (order.mode === 'razorpay_live' && order.key_id && typeof window !== 'undefined') {
-        // Load Razorpay Checkout script dynamically if live keys exist
         await new Promise<void>((resolve, reject) => {
           if (window.Razorpay) return resolve();
           const s = document.createElement('script');
           s.src = 'https://checkout.razorpay.com/v1/checkout.js';
           s.onload = () => resolve();
-          s.onerror = () => reject(new Error('Failed to load Razorpay Checkout SDK'));
+          s.onerror = () => reject(new Error('Could not load Razorpay Checkout. Check your connection.'));
           document.body.appendChild(s);
         });
 
@@ -74,9 +83,10 @@ export function RazorpayModal({
           key: order.key_id,
           amount: order.amount_paise,
           currency: 'INR',
-          name: 'IEEEfy Research Press',
+          name: 'IEEEfy',
           description: title,
           order_id: order.order_id,
+          prefill: profile ? { name: profile.full_name, email: profile.email } : undefined,
           handler: async (resp: { razorpay_payment_id: string; razorpay_signature: string }) => {
             const verified = await api.verifyPayment({
               project_id: projectId,
@@ -86,168 +96,190 @@ export function RazorpayModal({
               item_type: itemType,
               quantity,
             });
-            setDone(true);
-            setTimeout(() => {
-              onSuccess(verified.project);
-              setDone(false);
-              onClose();
-            }, 850);
+            setReceipt(
+              verified.transaction || {
+                id: order.order_id,
+                user_id: profile?.id || 'guest',
+                project_id: projectId,
+                razorpay_order_id: order.order_id,
+                razorpay_payment_id: resp.razorpay_payment_id,
+                amount_inr: amountInr,
+                item_type: itemType,
+                status: 'paid',
+                created_at: new Date().toISOString(),
+              }
+            );
+            onSuccess(verified.project, verified.transaction);
           },
-          theme: { color: '#111111' },
+          theme: { color: '#2563EB' },
         });
         rz.open();
         setProcessing(false);
         return;
       }
 
-      // Instant verified UPI/Sandbox checkout when Razorpay live keys are not configured
+      // Test/sandbox checkout when Razorpay live keys are not set in env
+      const paymentId = `pay_test_${Date.now()}`;
       const verified = await api.verifyPayment({
         project_id: projectId,
         order_id: order.order_id,
-        payment_id: `pay_upi_${Date.now()}`,
+        payment_id: paymentId,
         signature: 'sandbox_verified',
         item_type: itemType,
         quantity,
       });
-      setDone(true);
-      setTimeout(() => {
-        onSuccess(verified.project);
-        setDone(false);
-        setProcessing(false);
-        onClose();
-      }, 750);
+      const tx = verified.transaction || {
+        id: order.order_id,
+        user_id: profile?.id || 'guest',
+        project_id: projectId,
+        razorpay_order_id: order.order_id,
+        razorpay_payment_id: paymentId,
+        amount_inr: amountInr,
+        item_type: itemType,
+        status: 'paid',
+        created_at: new Date().toISOString(),
+      };
+      setReceipt(tx);
+      onSuccess(verified.project, tx);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Payment initialization failed');
+      setError(e instanceof Error ? e.message : 'Payment could not be started. Please try again.');
+    } finally {
       setProcessing(false);
     }
   };
 
+  const handleClose = () => {
+    setReceipt(null);
+    setError('');
+    onClose();
+  };
+
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 16, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.98 }}
-            transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-md overflow-hidden rounded-xl border border-[#E5E4DF] bg-[#FAF9F6] text-[#111111] shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-[#E5E4DF] bg-white px-6 py-4">
+    <Dialog
+      open={open}
+      onClose={handleClose}
+      title={receipt ? 'Payment receipt' : title}
+      description={receipt ? 'Your feature has been unlocked.' : description}
+    >
+      {receipt ? (
+        <div className="space-y-4">
+          <div className="flex items-center gap-3 rounded-[12px] border border-emerald-600/25 bg-emerald-600/10 p-4 text-sm text-[var(--success)]">
+            <CheckCircle2 className="h-5 w-5 shrink-0" />
+            <div>
+              <p className="font-semibold">Payment confirmed — ₹{receipt.amount_inr}</p>
+              <p className="text-xs opacity-90">View all receipts anytime in Dashboard → Receipts.</p>
+            </div>
+          </div>
+
+          <div className="space-y-2 rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-xs">
+            <div className="flex justify-between">
+              <span className="text-[var(--text-muted)]">Order ID</span>
+              <span className="font-code text-[var(--text)]">{receipt.razorpay_order_id}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--text-muted)]">Payment ID</span>
+              <span className="font-code text-[var(--text)]">{receipt.razorpay_payment_id}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--text-muted)]">Amount paid</span>
+              <span className="tabular-nums font-medium text-[var(--text)]">
+                ₹{receipt.amount_inr} (incl. GST)
+              </span>
+            </div>
+          </div>
+
+          <Button onClick={handleClose} className="w-full">
+            <Receipt className="h-4 w-4" />
+            <span>Continue</span>
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Order summary */}
+          <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
+            <div className="flex items-baseline justify-between gap-4">
               <div>
-                <p className="font-mono-tech text-[10px] uppercase tracking-[0.18em] text-[#C8A96A]">
-                  Razorpay Instant Fulfillment
-                </p>
-                <h3 className="font-editorial text-2xl">{title}</h3>
+                <p className="text-sm font-semibold text-[var(--text)]">{title}</p>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">One-time charge • Incl. 18% GST</p>
               </div>
-              <button
-                onClick={onClose}
-                className="rounded-md p-1.5 text-[#5A5A5E] transition hover:bg-[#FAF9F6] hover:text-[#111111]"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <p className="tabular-nums text-2xl font-semibold text-[var(--text)]">₹{amountInr}</p>
             </div>
+            {unlocks.length > 0 && (
+              <ul className="mt-3 space-y-1.5 border-t border-[var(--border)] pt-3 text-xs text-[var(--text-muted)]">
+                {unlocks.map((item) => (
+                  <li key={item} className="flex items-center gap-2">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
-            <div className="space-y-5 p-6">
-              <div className="flex items-baseline justify-between rounded-lg border border-[#E5E4DF] bg-white p-4">
-                <div className="pr-4">
-                  <p className="text-sm font-medium text-[#111111]">{description}</p>
-                  <p className="mt-0.5 font-mono-tech text-[11px] text-[#5A5A5E]">
-                    UPI • GPay • PhonePe • Cards
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span className="font-editorial text-3xl text-[#111111]">₹{amountInr}</span>
-                  <p className="font-mono-tech text-[10px] text-[#5A5A5E]">INR incl. GST</p>
-                </div>
-              </div>
+          {/* Method selector */}
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMethod('upi')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] border px-3 text-sm font-medium transition ${
+                method === 'upi'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <Smartphone className="h-4 w-4" />
+              <span>UPI / GPay / PhonePe</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMethod('card')}
+              className={`flex min-h-[44px] items-center justify-center gap-2 rounded-[10px] border px-3 text-sm font-medium transition ${
+                method === 'card'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)]'
+              }`}
+            >
+              <CreditCard className="h-4 w-4" />
+              <span>Card / Netbanking</span>
+            </button>
+          </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setMethod('upi')}
-                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition ${
-                    method === 'upi'
-                      ? 'border-[#111111] bg-[#111111] text-white'
-                      : 'border-[#E5E4DF] bg-white text-[#5A5A5E] hover:border-[#111111]/40'
-                  }`}
-                >
-                  <Smartphone className="h-3.5 w-3.5" />
-                  <span>UPI / GPay / PhonePe</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMethod('card')}
-                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-2.5 text-xs font-medium transition ${
-                    method === 'card'
-                      ? 'border-[#111111] bg-[#111111] text-white'
-                      : 'border-[#E5E4DF] bg-white text-[#5A5A5E] hover:border-[#111111]/40'
-                  }`}
-                >
-                  <CreditCard className="h-3.5 w-3.5" />
-                  <span>Card / Netbanking</span>
-                </button>
-              </div>
+          {method === 'upi' ? (
+            <Input
+              label="UPI ID (optional)"
+              value={upiId}
+              onChange={(e) => setUpiId(e.target.value)}
+              placeholder="yourname@okaxis"
+              hint="Or leave blank to pick GPay, PhonePe, or Paytm in checkout."
+            />
+          ) : (
+            <p className="rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text-muted)]">
+              Supports Visa, Mastercard, RuPay debit/credit cards, and Indian netbanking.
+            </p>
+          )}
 
-              {method === 'upi' ? (
-                <div>
-                  <label className="mb-1.5 block font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                    UPI Handle
-                  </label>
-                  <input
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                    placeholder="name@okhdfcbank"
-                    className="w-full rounded-md border border-[#E5E4DF] bg-white px-3 py-2 text-sm text-[#111111] outline-none focus:border-[#2563EB]"
-                  />
-                </div>
-              ) : (
-                <div className="rounded-md border border-[#E5E4DF] bg-white p-3 text-xs text-[#5A5A5E]">
-                  Razorpay encrypted checkout opens directly for Visa, Mastercard, RuPay, and Indian netbanking.
-                </div>
-              )}
+          {error && (
+            <p className="rounded-[10px] border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-[var(--danger)]">
+              {error}
+            </p>
+          )}
 
-              {error && (
-                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                  {error}
-                </div>
-              )}
+          <Button onClick={handlePay} loading={processing} className="w-full" size="lg">
+            <Lock className="h-4 w-4" />
+            <span>{processing ? 'Processing payment...' : `Pay ₹${amountInr}`}</span>
+          </Button>
 
-              <button
-                type="button"
-                disabled={processing || done}
-                onClick={handlePay}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#111111] px-4 py-3 text-sm font-medium text-[#FAF9F6] transition hover:bg-[#232327] disabled:opacity-60"
-              >
-                {done ? (
-                  <>
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Payment Verified — Unlocking...</span>
-                  </>
-                ) : processing ? (
-                  <span>Verifying Razorpay Transaction...</span>
-                ) : (
-                  <>
-                    <Lock className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Pay ₹{amountInr} via {method === 'upi' ? 'UPI' : 'Razorpay'}</span>
-                  </>
-                )}
-              </button>
-
-              <div className="flex items-center justify-center gap-2 text-[11px] text-[#5A5A5E]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#C8A96A]" />
-                <span>256-bit HMAC Webhook Verification • Instant Credit Unlock</span>
-              </div>
-            </div>
-          </motion.div>
-        </motion.div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--success)]" />
+              Secured by Razorpay
+            </span>
+            <Link href="/refunds" className="underline underline-offset-4 hover:text-[var(--text)]">
+              Refund policy
+            </Link>
+          </div>
+        </div>
       )}
-    </AnimatePresence>
+    </Dialog>
   );
 }
-

@@ -190,6 +190,53 @@ def get_templates():
     return {"templates": TEMPLATES}
 
 
+@app.get("/api/templates/{template_id}/sample.pdf")
+def get_template_sample_pdf(template_id: str):
+    tpl = get_template(template_id)
+    samples_dir = os.path.join(db.STORAGE_DIR, "_template_samples")
+    os.makedirs(samples_dir, exist_ok=True)
+    pdf_path = os.path.join(samples_dir, f"{tpl['id']}.pdf")
+    if not os.path.exists(pdf_path):
+        compiler.compile_pdf_reportlab(
+            output_pdf_path=pdf_path,
+            template_id=tpl["id"],
+            title=f"Sample Manuscript in {tpl['name']}",
+            authors="A. Researcher, B. Engineer — Department of Computer Science",
+            abstract=(
+                f"This live compiled sample demonstrates the exact column geometry, heading hierarchy, "
+                f"and mathematical typography of the {tpl['name']} ({tpl['document_class']}) layout."
+            ),
+            keywords=["Academic Typesetting", tpl["publisher"], "LaTeX", "Reproducible Research"],
+            sections=[
+                {
+                    "block_id": "blk_sec_1",
+                    "heading": "I. INTRODUCTION",
+                    "content": (
+                        "Modern engineering manuscripts demand consistent typographic spacing, balanced column gutters, "
+                        "and unambiguous equation numbering. This sample page is compiled directly by IEEEfy's typesetting pipeline."
+                    ),
+                    "equation": "T_compile = T_parse + T_typeset + T_map",
+                },
+                {
+                    "block_id": "blk_sec_2",
+                    "heading": "II. SYSTEM DESIGN & EVALUATION",
+                    "content": (
+                        "Each manuscript block maps deterministically to its visual coordinates on the rendered page, "
+                        "allowing surgical edits without disturbing surrounding columns or bibliography citations [1]."
+                    ),
+                    "equation": "",
+                },
+            ],
+            figures=[],
+            references=[
+                "IEEE Editorial Style Manual for Authors, IEEE Publishing Operations, 2024.",
+                "L. Lamport, LaTeX: A Document Preparation System, Addison-Wesley, 1994.",
+            ],
+            watermark_preview=False,
+        )
+    return FileResponse(pdf_path, media_type="application/pdf", filename=f"{tpl['id']}_sample.pdf")
+
+
 class AuthSyncReq(BaseModel):
     id: Optional[str] = None
     email: str
@@ -224,6 +271,151 @@ def get_project_detail(project_id: str):
         raise HTTPException(status_code=404, detail="Project not found")
     edits = db.list_visual_edits(project_id)
     return {"project": proj, "visual_edits": edits}
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project_route(project_id: str):
+    if project_id == "demo-ieee-transformer":
+        raise HTTPException(status_code=400, detail="The public sample project cannot be deleted.")
+    ok = db.delete_project(project_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Project not found")
+    return {"deleted": True, "project_id": project_id}
+
+
+class DuplicateReq(BaseModel):
+    user_id: Optional[str] = None
+
+
+@app.post("/api/projects/{project_id}/duplicate")
+def duplicate_project_route(project_id: str, req: DuplicateReq):
+    proj = db.get_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    new_id = str(uuid.uuid4())
+    copy_data = {
+        "id": new_id,
+        "user_id": req.user_id or proj.get("user_id", "demo-user"),
+        "title": f"{proj['title']} (Copy)",
+        "authors": proj.get("authors", ""),
+        "template_id": proj.get("template_id", "ieee_conf"),
+        "target_pages": proj.get("target_pages", 6),
+        "github_url": proj.get("github_url", ""),
+        "base_paper_text": proj.get("base_paper_text", ""),
+        "repo_summary": proj.get("repo_summary", {}),
+        "description": proj.get("description", ""),
+        "key_points": proj.get("key_points", []),
+        "outline_script": proj.get("outline_script", {}),
+        "paper_content": proj.get("paper_content", {}),
+        "media_slots": [],
+        "status": "drafting",
+    }
+    created = db.create_project(copy_data)
+    paper = created.get("paper_content") or {}
+    if paper.get("sections"):
+        compiled = compiler.compile_project_outputs(
+            os.path.join(db.STORAGE_DIR, new_id),
+            {
+                "template_id": created.get("template_id", "ieee_conf"),
+                "title": paper.get("title", created["title"]),
+                "authors": paper.get("authors", created.get("authors", "")),
+                "abstract": paper.get("abstract", ""),
+                "keywords": paper.get("keywords", []),
+                "sections": paper.get("sections", []),
+                "figures": [],
+                "references": paper.get("references", []),
+            },
+            watermark_preview=True,
+        )
+        created = db.update_project(new_id, {
+            "latex_source": compiled["latex_source"],
+            "source_map": compiled["source_map"],
+            "compiled_pdf_path": compiled["pdf_path"],
+            "compiled_docx_path": compiled["docx_path"],
+            "compiled_zip_path": compiled["zip_path"],
+            "page_count": compiled["page_count"],
+        })
+    return {"project": created}
+
+
+class UpdateContentReq(BaseModel):
+    block_id: str
+    heading: Optional[str] = None
+    content: str
+    change_summary: Optional[str] = "Edited manually in Studio"
+
+
+@app.patch("/api/projects/{project_id}/content")
+def update_block_content(project_id: str, req: UpdateContentReq):
+    proj = db.get_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    paper = dict(proj.get("paper_content") or {})
+    sections = list(paper.get("sections", []))
+    previous_block = ""
+
+    if req.block_id == "blk_abstract":
+        previous_block = paper.get("abstract", "")
+        paper["abstract"] = req.content
+    elif req.block_id == "blk_title":
+        previous_block = paper.get("title", proj["title"])
+        paper["title"] = req.content.strip()
+    else:
+        idx = next((i for i, s in enumerate(sections) if s.get("block_id") == req.block_id), None)
+        if idx is None:
+            raise HTTPException(status_code=404, detail="Section block not found")
+        sec = dict(sections[idx])
+        previous_block = sec.get("content", "")
+        if req.heading is not None:
+            sec["heading"] = req.heading
+        sec["content"] = req.content
+        sections[idx] = sec
+        paper["sections"] = sections
+
+    ready_figures = [f for f in proj.get("media_slots", []) if f.get("file_path") and os.path.exists(f["file_path"])]
+    compiled = compiler.compile_project_outputs(
+        os.path.join(db.STORAGE_DIR, project_id),
+        {
+            "template_id": proj.get("template_id", "ieee_conf"),
+            "title": paper.get("title", proj["title"]),
+            "authors": paper.get("authors", proj.get("authors", "")),
+            "abstract": paper.get("abstract", ""),
+            "keywords": paper.get("keywords", []),
+            "sections": paper.get("sections", []),
+            "figures": ready_figures,
+            "references": paper.get("references", []),
+        },
+        watermark_preview=not proj.get("is_paid", False),
+    )
+
+    db.add_visual_edit({
+        "project_id": project_id,
+        "page_number": 1,
+        "bounding_box": {},
+        "block_id": req.block_id,
+        "user_prompt": req.change_summary or "Manual edit",
+        "previous_block": previous_block,
+        "updated_block": req.content,
+        "change_summary": req.change_summary or "Edited manually in Studio",
+    })
+
+    updated = db.update_project(project_id, {
+        "title": paper.get("title", proj["title"]),
+        "paper_content": paper,
+        "latex_source": compiled["latex_source"],
+        "source_map": compiled["source_map"],
+        "compiled_pdf_path": compiled["pdf_path"],
+        "compiled_docx_path": compiled["docx_path"],
+        "compiled_zip_path": compiled["zip_path"],
+        "page_count": compiled["page_count"],
+        "status": "refining",
+    })
+    return {"project": updated, "visual_edits": db.list_visual_edits(project_id)}
+
+
+@app.get("/api/transactions")
+def get_transactions(user_id: Optional[str] = None):
+    return {"transactions": db.list_transactions(user_id)}
 
 
 @app.post("/api/wizard/ingest")
@@ -631,6 +823,8 @@ def visual_snip_patch(project_id: str, req: VisualPatchReq):
         "edit": {
             "block_id": target_block_id,
             "change_summary": change_summary,
+            "previous_block": previous_block,
+            "updated_block": updated_block,
         },
         "visual_edits": db.list_visual_edits(project_id),
     }

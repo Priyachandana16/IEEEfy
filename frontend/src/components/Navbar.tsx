@@ -1,115 +1,180 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { ArrowUpRight, BookOpen, LayoutDashboard, Plus } from 'lucide-react';
-import { getStoredProfile } from '@/lib/supabase';
-import { UserProfile } from '@/lib/types';
+import { usePathname, useRouter } from 'next/navigation';
+import { BookOpen, LogOut, Menu, Moon, Plus, Sun } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
+import { useTheme } from '@/components/ThemeProvider';
+import { Button, IconButton, Sheet } from '@/components/ui';
 
-interface NavbarProps {
-  theme?: 'dark' | 'light';
-}
-
-export function Navbar({ theme = 'light' }: NavbarProps) {
+export function Navbar() {
   const pathname = usePathname();
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-
-  useEffect(() => {
-    setProfile(getStoredProfile());
-  }, [pathname]);
-
-  const isDark = theme === 'dark';
+  const router = useRouter();
+  const { profile, signOut } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const navItems = [
+    { href: '/sample', label: 'Sample paper' },
     { href: '/dashboard', label: 'Dashboard' },
-    { href: '/workspace/demo-ieee-transformer', label: 'Studio Demo' },
     { href: '/pricing', label: 'Pricing' },
-    { href: '/institution', label: 'Institutions' },
+    { href: '/institution', label: 'For colleges' },
   ];
 
-  return (
-    <header
-      className={`sticky top-0 z-40 border-b backdrop-blur-md transition-colors ${
-        isDark
-          ? 'border-white/10 bg-[#0A0A0C]/85 text-[#F4F4F0]'
-          : 'border-[#E5E4DF] bg-[#FAF9F6]/90 text-[#111111]'
-      }`}
-    >
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-8">
-        <Link href="/" className="group flex items-center gap-3">
-          <div
-            className={`flex h-9 w-9 items-center justify-center rounded-md border transition-colors ${
-              isDark
-                ? 'border-[#C8A96A]/40 bg-[#121216] text-[#C8A96A]'
-                : 'border-[#111111]/15 bg-[#111111] text-[#FAF9F6]'
-            }`}
-          >
-            <BookOpen className="h-4 w-4" />
-          </div>
-          <div className="flex flex-col">
-            <span className="font-editorial text-2xl leading-none tracking-tight">IEEEfy</span>
-            <span
-              className={`font-mono-tech text-[9px] uppercase tracking-[0.2em] ${
-                isDark ? 'text-[#C8A96A]' : 'text-[#5A5A5E]'
-              }`}
-            >
-              Research Press
-            </span>
-          </div>
-        </Link>
+  const handleSignOut = async () => {
+    await signOut();
+    setMobileOpen(false);
+    router.push('/');
+  };
 
-        <nav className="hidden items-center gap-7 md:flex">
+  return (
+    <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-8">
+          <Link href="/" className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-[var(--accent)] text-white">
+              <BookOpen className="h-4 w-4" strokeWidth={1.75} />
+            </div>
+            <span className="text-lg font-semibold tracking-tight text-[var(--text)]">
+              IEEEfy
+            </span>
+          </Link>
+
+          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+            {navItems.map((item) => {
+              const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`rounded-[8px] px-3 py-1.5 text-sm transition duration-150 ${
+                    active
+                      ? 'bg-[var(--surface-subtle)] font-medium text-[var(--text)]'
+                      : 'text-[var(--text-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--text)]'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <IconButton
+            label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            variant="ghost"
+            onClick={toggleTheme}
+          >
+            {resolvedTheme === 'dark' ? (
+              <Sun className="h-4 w-4" strokeWidth={1.75} />
+            ) : (
+              <Moon className="h-4 w-4" strokeWidth={1.75} />
+            )}
+          </IconButton>
+
+          <div className="hidden items-center gap-2 md:flex">
+            {profile ? (
+              <>
+                <Link
+                  href="/dashboard"
+                  className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-sm font-medium text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+                >
+                  {profile.full_name ? profile.full_name.split(' ')[0] : profile.email.split('@')[0]}
+                </Link>
+                <IconButton label="Sign out" variant="ghost" onClick={handleSignOut}>
+                  <LogOut className="h-4 w-4" strokeWidth={1.75} />
+                </IconButton>
+              </>
+            ) : (
+              <Link
+                href="/auth"
+                className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-sm font-medium text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+              >
+                Sign in
+              </Link>
+            )}
+
+            <Link href={profile ? '/new' : '/auth?next=/new'}>
+              <Button size="md">
+                <Plus className="h-4 w-4" strokeWidth={1.75} />
+                <span>Create paper</span>
+              </Button>
+            </Link>
+          </div>
+
+          <IconButton
+            label="Open navigation menu"
+            variant="secondary"
+            onClick={() => setMobileOpen(true)}
+            className="md:hidden"
+          >
+            <Menu className="h-5 w-5" strokeWidth={1.75} />
+          </IconButton>
+        </div>
+      </div>
+
+      <Sheet
+        open={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+        title="Menu"
+        side="right"
+      >
+        <div className="flex flex-col gap-2">
           {navItems.map((item) => {
-            const active = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href.split('/').slice(0, 2).join('/')));
+            const active = pathname === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`text-sm transition-colors ${
+                onClick={() => setMobileOpen(false)}
+                className={`flex min-h-[44px] items-center rounded-[10px] px-3.5 text-base font-medium ${
                   active
-                    ? isDark
-                      ? 'font-medium text-[#C8A96A]'
-                      : 'font-medium text-[#111111]'
-                    : isDark
-                      ? 'text-[#F4F4F0]/70 hover:text-[#F4F4F0]'
-                      : 'text-[#5A5A5E] hover:text-[#111111]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
                 }`}
               >
                 {item.label}
               </Link>
             );
           })}
-        </nav>
 
-        <div className="flex items-center gap-3">
-          <Link
-            href="/auth"
-            className={`hidden items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors sm:inline-flex ${
-              isDark
-                ? 'border-white/15 bg-white/5 text-[#F4F4F0]/90 hover:border-[#C8A96A]/50'
-                : 'border-[#E5E4DF] bg-white text-[#111111] hover:border-[#111111]/40'
-            }`}
-          >
-            <LayoutDashboard className="h-3.5 w-3.5 text-[#C8A96A]" />
-            <span>{profile?.full_name ? profile.full_name.split(' ')[0] : 'Sign In'}</span>
-          </Link>
+          <div className="my-3 h-px bg-[var(--border)]" />
 
-          <Link
-            href="/new"
-            className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-2 text-xs font-medium transition-all ${
-              isDark
-                ? 'bg-[#C8A96A] text-[#0A0A0C] hover:bg-[#d6b97d]'
-                : 'bg-[#111111] text-[#FAF9F6] hover:bg-[#26262a]'
-            }`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New Paper</span>
-            <ArrowUpRight className="h-3.5 w-3.5 opacity-70" />
-          </Link>
+          {profile ? (
+            <div className="space-y-3">
+              <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2.5">
+                <p className="text-sm font-medium text-[var(--text)]">
+                  {profile.full_name || 'Signed in'}
+                </p>
+                <p className="truncate text-xs text-[var(--text-muted)]">{profile.email}</p>
+              </div>
+              <Link href="/new" onClick={() => setMobileOpen(false)} className="block">
+                <Button className="w-full">
+                  <Plus className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Create paper</span>
+                </Button>
+              </Link>
+              <Button variant="secondary" className="w-full" onClick={handleSignOut}>
+                <LogOut className="h-4 w-4" strokeWidth={1.75} />
+                <span>Sign out</span>
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <Link href="/auth?next=/new" onClick={() => setMobileOpen(false)} className="block">
+                <Button className="w-full">Create your paper — free preview</Button>
+              </Link>
+              <Link href="/auth" onClick={() => setMobileOpen(false)} className="block">
+                <Button variant="secondary" className="w-full">
+                  Sign in
+                </Button>
+              </Link>
+            </div>
+          )}
         </div>
-      </div>
+      </Sheet>
     </header>
   );
 }
-

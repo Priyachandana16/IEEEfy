@@ -9,39 +9,60 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Copy,
+  Layers,
   Loader2,
   Mic,
   MicOff,
+  RotateCcw,
   Send,
   ShieldAlert,
   Sparkles,
   Users,
 } from 'lucide-react';
+import { RequireAuth } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
 import { PaymentItemType, RazorpayModal } from '@/components/RazorpayModal';
+import {
+  Badge,
+  Button,
+  Card,
+  Progress,
+  Select,
+  Skeleton,
+  Tabs,
+  Textarea,
+  useToast,
+} from '@/components/ui';
 import { api } from '@/lib/api';
 import { Project, VivaQuestion } from '@/lib/types';
 
-export default function VivaStudioPage({
-  params,
-}: {
-  params: Promise<{ projectId: string }>;
-}) {
-  const { projectId } = use(params);
+function VivaContent({ projectId }: { projectId: string }) {
+  const { pushToast } = useToast();
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'cheatsheet' | 'questions' | 'simulator'>('cheatsheet');
-  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [tab, setTab] = useState('cheatsheet');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [difficultyFilter, setDifficultyFilter] = useState('ALL');
+  const [roleFilter, setRoleFilter] = useState('ALL');
   const [expandedQ, setExpandedQ] = useState<number | null>(1);
 
-  // Simulator state
+  // Flashcard study mode
+  const [cardIndex, setCardIndex] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+
+  // Mock Viva + timer + progress
   const [simIndex, setSimIndex] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(120);
+  const [timerRunning, setTimerRunning] = useState(false);
   const [studentAnswer, setStudentAnswer] = useState('');
   const [grading, setGrading] = useState(false);
   const [listening, setListening] = useState(false);
+  const [scoresByQ, setScoresByQ] = useState<Record<number, number>>({});
   const [gradeResult, setGradeResult] = useState<{
     score: number;
     verdict: string;
@@ -56,6 +77,7 @@ export default function VivaStudioPage({
     tier: 'solo' | 'team';
     title: string;
     description: string;
+    unlocks: string[];
     amount: number;
   } | null>(null);
 
@@ -63,9 +85,15 @@ export default function VivaStudioPage({
     api
       .getProject(projectId)
       .then((res) => setProject(res.project))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load project'))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load Viva room'))
       .finally(() => setLoading(false));
   }, [projectId]);
+
+  useEffect(() => {
+    if (!timerRunning || secondsLeft <= 0) return;
+    const id = setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
+    return () => clearInterval(id);
+  }, [timerRunning, secondsLeft]);
 
   const handleGenerateViva = async (tier: 'solo' | 'team') => {
     if (!project) return;
@@ -74,8 +102,9 @@ export default function VivaStudioPage({
     try {
       const res = await api.generateViva(project.id, tier);
       setProject(res.project);
+      pushToast({ tone: 'success', title: '30 Viva questions ready' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Viva generation failed');
+      setError(err instanceof Error ? err.message : 'Could not generate Viva pack.');
     } finally {
       setGenerating(false);
     }
@@ -84,6 +113,7 @@ export default function VivaStudioPage({
   const handleGradeAnswer = async (q: VivaQuestion) => {
     if (!project || !studentAnswer.trim()) return;
     setGrading(true);
+    setTimerRunning(false);
     setGradeResult(null);
     try {
       const res = await api.gradeVivaAnswer(project.id, {
@@ -92,8 +122,13 @@ export default function VivaStudioPage({
         student_answer: studentAnswer.trim(),
       });
       setGradeResult(res.grade);
+      setScoresByQ((prev) => ({ ...prev, [q.id]: res.grade.score }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Grading failed');
+      pushToast({
+        tone: 'error',
+        title: 'Grading failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
     } finally {
       setGrading(false);
     }
@@ -102,11 +137,20 @@ export default function VivaStudioPage({
   const toggleVoiceInput = () => {
     if (typeof window === 'undefined') return;
     const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
-        .SpeechRecognition ||
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => unknown;
+          webkitSpeechRecognition?: new () => unknown;
+        }
+      ).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => unknown }).webkitSpeechRecognition;
+
     if (!SpeechRec) {
-      setError('Voice recognition is not supported in this browser; please type your defense answer.');
+      pushToast({
+        tone: 'info',
+        title: 'Voice input unavailable in this browser',
+        description: 'Type your answer in the text box instead.',
+      });
       return;
     }
     if (listening) {
@@ -133,22 +177,38 @@ export default function VivaStudioPage({
     rec.start();
   };
 
+  const copyTeamLink = async () => {
+    if (typeof window === 'undefined') return;
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      pushToast({ tone: 'success', title: 'Team link copied to clipboard' });
+    } catch {
+      pushToast({ tone: 'info', title: 'Copy the URL from your browser address bar' });
+    }
+  };
+
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#0A0A0C] text-[#F4F4F0]">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin text-[#C8A96A]" />
-        <span className="font-mono-tech text-xs">Loading Viva Prep Studio...</span>
+      <div className="min-h-screen bg-[var(--bg)]">
+        <Navbar />
+        <div className="mx-auto max-w-6xl space-y-4 p-6">
+          <Skeleton className="h-12 w-1/2" />
+          <Skeleton className="h-64 w-full" />
+        </div>
       </div>
     );
   }
 
   if (!project) {
     return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0A0A0C] text-[#F4F4F0]">
-        <p className="font-editorial text-3xl">Manuscript Not Found</p>
-        <Link href="/dashboard" className="mt-4 rounded bg-[#C8A96A] px-4 py-2 text-xs text-[#0A0A0C]">
-          Return to Dashboard
-        </Link>
+      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+        <Navbar />
+        <div className="mx-auto max-w-md px-4 py-20 text-center">
+          <h1 className="text-2xl font-semibold">Paper not found</h1>
+          <Link href="/dashboard" className="mt-4 inline-block">
+            <Button>Back to dashboard</Button>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -156,442 +216,571 @@ export default function VivaStudioPage({
   const viva = project.viva_data;
   const questions = viva?.questions || [];
   const categories = ['ALL', ...Array.from(new Set(questions.map((q) => q.category)))];
-  const filteredQuestions =
-    categoryFilter === 'ALL' ? questions : questions.filter((q) => q.category === categoryFilter);
+  const difficulties = ['ALL', ...Array.from(new Set(questions.map((q) => q.difficulty)))];
+  const roles = ['ALL', ...Array.from(new Set(questions.map((q) => q.assigned_role).filter(Boolean)))];
+
+  const filteredQuestions = questions.filter((q) => {
+    if (categoryFilter !== 'ALL' && q.category !== categoryFilter) return false;
+    if (difficultyFilter !== 'ALL' && q.difficulty !== difficultyFilter) return false;
+    if (roleFilter !== 'ALL' && q.assigned_role !== roleFilter) return false;
+    return true;
+  });
+
+  const currentCard = questions[cardIndex % Math.max(1, questions.length)];
   const currentSimQ = questions[simIndex % Math.max(1, questions.length)];
+  const answeredCount = Object.keys(scoresByQ).length;
+  const avgScore =
+    answeredCount > 0
+      ? (Object.values(scoresByQ).reduce((a, b) => a + b, 0) / answeredCount).toFixed(1)
+      : '—';
+
+  const formatTimer = (sec: number) =>
+    `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
   return (
-    <div className="min-h-screen bg-[#0A0A0C] text-[#F4F4F0]">
-      <Navbar theme="dark" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <Navbar />
 
-      <main className="mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-12">
-        <div className="flex flex-col justify-between gap-4 border-b border-white/10 pb-6 md:flex-row md:items-end">
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="flex flex-col justify-between gap-4 border-b border-[var(--border)] pb-6 md:flex-row md:items-end">
           <div>
             <Link
               href={`/workspace/${project.id}`}
-              className="inline-flex items-center gap-1.5 font-mono-tech text-xs text-[#C8A96A] hover:underline"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-[var(--accent)] hover:underline"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Visual Studio</span>
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back to paper studio</span>
             </Link>
-            <h1 className="mt-2 font-editorial text-4xl sm:text-5xl">AI Viva & Review Prep Studio</h1>
-            <p className="mt-1 text-xs text-[#F4F4F0]/65">{project.title}</p>
+            <h1 className="mt-2 font-display text-3xl font-medium sm:text-4xl">
+              Viva &amp; review prep
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">{project.title}</p>
           </div>
 
           {viva && (
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => handleGenerateViva((project.viva_tier as 'solo' | 'team') || 'solo')}
-              className="inline-flex items-center gap-2 rounded-md border border-white/15 bg-[#121216] px-4 py-2 text-xs text-[#F4F4F0] hover:border-[#C8A96A]"
-            >
-              {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-[#C8A96A]" />}
-              <span>Regenerate 30 Questions</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {project.viva_tier === 'team' && (
+                <Button size="sm" variant="secondary" onClick={copyTeamLink}>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy team link</span>
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={generating}
+                onClick={() => handleGenerateViva((project.viva_tier as 'solo' | 'team') || 'solo')}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                <span>Refresh questions</span>
+              </Button>
+            </div>
           )}
         </div>
 
         {error && (
-          <div className="mt-6 rounded-lg border border-red-400/30 bg-red-950/50 px-4 py-3 text-xs text-red-200">
+          <div className="mt-6 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-[var(--danger)]">
             {error}
           </div>
         )}
 
-        {/* LOCKED / NOT YET GENERATED STATE */}
         {!viva ? (
-          <div className="mt-10 grid gap-6 md:grid-cols-2">
-            <div className="obsidian-card flex flex-col justify-between rounded-2xl p-7">
+          <div className="mt-8 grid gap-6 md:grid-cols-2">
+            <Card className="flex flex-col justify-between p-6 sm:p-8">
               <div>
-                <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                  Individual Defense Room
-                </span>
-                <h2 className="mt-2 font-editorial text-3xl">Solo Scholar Viva Prep</h2>
-                <p className="mt-2 font-editorial text-4xl text-[#C8A96A]">₹300</p>
-                <ul className="mt-5 space-y-2.5 text-xs text-[#F4F4F0]/80">
+                <Badge>Individual</Badge>
+                <h2 className="mt-3 text-2xl font-semibold">Solo Viva prep</h2>
+                <p className="tabular-nums mt-2 text-3xl font-semibold">₹300</p>
+                <ul className="mt-5 space-y-2.5 text-sm text-[var(--text-muted)]">
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>30 tricky professor/panel questions & ideal answers</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <span>30 likely panel questions from your paper &amp; code</span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>60-second Architecture Defense Cheat-Sheet</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <span>60-second cheat-sheet &amp; flashcards</span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Interactive Mock Viva Simulator with live AI grading</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <span>Timed mock viva with typed or voice answers</span>
                   </li>
                 </ul>
               </div>
-              <button
-                type="button"
-                disabled={generating}
+              <Button
+                className="mt-7 w-full"
+                loading={generating}
                 onClick={() => {
-                  if (project.viva_unlocked) {
-                    handleGenerateViva('solo');
-                  } else {
+                  if (project.viva_unlocked) handleGenerateViva('solo');
+                  else {
                     setPayModal({
                       itemType: 'viva_solo',
                       tier: 'solo',
-                      title: 'Viva & Review Prep (Individual)',
-                      description: '30 custom panel questions, defense cheat-sheet, and AI Mock Viva.',
+                      title: 'Viva prep (individual)',
+                      description: '30 examiner questions, cheat-sheet, flashcards, and timed mock viva.',
+                      unlocks: ['30 custom Q&As', 'Flashcard study mode', 'Timed mock viva + grading'],
                       amount: 300,
                     });
                   }
                 }}
-                className="mt-7 w-full rounded-lg bg-[#C8A96A] px-4 py-3 text-sm font-medium text-[#0A0A0C] transition hover:bg-[#d8bb7f] disabled:opacity-60"
               >
-                {generating
-                  ? 'Generating 30 Panel Questions...'
-                  : project.viva_unlocked
-                    ? 'Generate Viva Pack Now'
-                    : 'Unlock Solo Viva Room — ₹300'}
-              </button>
-            </div>
+                {project.viva_unlocked ? 'Generate Viva pack' : 'Unlock solo Viva prep — ₹300'}
+              </Button>
+            </Card>
 
-            <div className="obsidian-card flex flex-col justify-between rounded-2xl border-[#C8A96A]/45 p-7">
+            <Card className="flex flex-col justify-between border-[var(--accent)] p-6 ring-1 ring-[var(--accent)] sm:p-8">
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    B.Tech / Capstone Team of 4
-                  </span>
-                  <span className="rounded bg-[#C8A96A]/20 px-2 py-0.5 font-mono-tech text-[10px] text-[#C8A96A]">
-                    ₹125 / member
-                  </span>
+                  <Badge tone="accent">Team of 4</Badge>
+                  <span className="text-xs text-[var(--text-muted)]">₹125 / member</span>
                 </div>
-                <h2 className="mt-2 font-editorial text-3xl">Shared Team Viva Room</h2>
-                <p className="mt-2 font-editorial text-4xl text-[#C8A96A]">₹499</p>
-                <ul className="mt-5 space-y-2.5 text-xs text-[#F4F4F0]/80">
+                <h2 className="mt-3 text-2xl font-semibold">Team Viva room</h2>
+                <p className="tabular-nums mt-2 text-3xl font-semibold">₹499</p>
+                <ul className="mt-5 space-y-2.5 text-sm text-[var(--text-muted)]">
                   <li className="flex items-center gap-2">
-                    <Users className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Role-tagged questions for all 4 project teammates</span>
+                    <Users className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                    <span>Questions assigned across 4 member roles</span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Codebase + Equation cross-examination traps</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <span>Shareable link for your whole team</span>
                   </li>
                   <li className="flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Unlimited Mock Viva voice & text grading</span>
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    <span>Unlimited mock viva practice &amp; scoring</span>
                   </li>
                 </ul>
               </div>
-              <button
-                type="button"
-                disabled={generating}
+              <Button
+                variant="secondary"
+                className="mt-7 w-full"
+                loading={generating}
                 onClick={() => {
-                  if (project.viva_unlocked) {
-                    handleGenerateViva('team');
-                  } else {
+                  if (project.viva_unlocked) handleGenerateViva('team');
+                  else {
                     setPayModal({
                       itemType: 'viva_team',
                       tier: 'team',
-                      title: 'Viva & Review Prep (Team of 4)',
-                      description: 'Shared team Viva room with role-specific defense prep for 4 members.',
+                      title: 'Viva prep (team of 4)',
+                      description: 'Role-tagged defense questions and shareable practice room.',
+                      unlocks: ['Questions tagged for 4 teammates', 'Shareable team link', 'Timed mock viva'],
                       amount: 499,
                     });
                   }
                 }}
-                className="mt-7 w-full rounded-lg border border-[#C8A96A] bg-[#121216] px-4 py-3 text-sm font-medium text-[#C8A96A] transition hover:bg-[#C8A96A] hover:text-[#0A0A0C] disabled:opacity-60"
               >
-                {generating
-                  ? 'Synthesizing Team Viva Room...'
-                  : project.viva_unlocked
-                    ? 'Generate Team Viva Pack'
-                    : 'Unlock Team Viva Room — ₹499'}
-              </button>
-            </div>
+                {project.viva_unlocked ? 'Generate team Viva pack' : 'Unlock team Viva room — ₹499'}
+              </Button>
+            </Card>
           </div>
         ) : (
           <div className="mt-8 space-y-6">
-            {/* STUDIO MODE TABS */}
-            <div className="flex flex-wrap gap-2 border-b border-white/10 pb-4">
-              {[
-                { id: 'cheatsheet', label: 'Architecture Cheat-Sheet', icon: <BookOpen className="h-3.5 w-3.5" /> },
-                { id: 'questions', label: `Top ${questions.length} Panel Questions`, icon: <ShieldAlert className="h-3.5 w-3.5" /> },
-                { id: 'simulator', label: 'Interactive Mock Viva Simulator', icon: <Mic className="h-3.5 w-3.5" /> },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTab(t.id as 'cheatsheet' | 'questions' | 'simulator')}
-                  className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-xs font-medium transition ${
-                    activeTab === t.id
-                      ? 'bg-[#C8A96A] text-[#0A0A0C]'
-                      : 'border border-white/15 bg-[#121216] text-[#F4F4F0]/80 hover:border-[#C8A96A]/50'
-                  }`}
-                >
-                  {t.icon}
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </div>
+            {/* Progress summary */}
+            <Card className="flex flex-wrap items-center justify-between gap-4 p-4">
+              <div className="min-w-[200px] flex-1">
+                <Progress
+                  value={Math.round((answeredCount / Math.max(1, questions.length)) * 100)}
+                  label={`Mock Viva progress (${answeredCount} of ${questions.length} practiced)`}
+                />
+              </div>
+              <div className="flex items-center gap-4 text-sm">
+                <span>
+                  Avg score: <strong className="tabular-nums">{avgScore}</strong>/10
+                </span>
+              </div>
+            </Card>
 
-            {/* TAB 1: ARCHITECTURE CHEAT-SHEET */}
-            {activeTab === 'cheatsheet' && (
-              <div className="grid gap-6 lg:grid-cols-2">
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6 lg:col-span-2">
-                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    60-Second Opening Pitch
-                  </p>
-                  <p className="mt-3 text-sm leading-relaxed text-[#F4F4F0]/90">
+            <Tabs
+              value={tab}
+              onChange={setTab}
+              items={[
+                { id: 'cheatsheet', label: 'Cheat-sheet', icon: <BookOpen className="h-4 w-4" /> },
+                {
+                  id: 'questions',
+                  label: `Questions (${questions.length})`,
+                  icon: <ShieldAlert className="h-4 w-4" />,
+                },
+                { id: 'flashcards', label: 'Flashcards', icon: <Layers className="h-4 w-4" /> },
+                { id: 'simulator', label: 'Mock viva', icon: <Mic className="h-4 w-4" /> },
+              ]}
+            />
+
+            {tab === 'cheatsheet' && (
+              <div className="grid gap-5 lg:grid-cols-2">
+                <Card className="p-6 lg:col-span-2">
+                  <h2 className="text-sm font-semibold text-[var(--accent)]">
+                    60-second opening pitch
+                  </h2>
+                  <p className="mt-2 text-base leading-relaxed text-[var(--text)]">
                     {viva.cheat_sheet.elevator_pitch}
                   </p>
-                </div>
+                </Card>
 
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6">
-                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    Core Novelty Points
-                  </p>
-                  <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-[#F4F4F0]/85">
+                <Card className="p-6">
+                  <h2 className="text-sm font-semibold">Core novelty</h2>
+                  <ul className="mt-3 space-y-2.5 text-sm text-[var(--text-muted)]">
                     {viva.cheat_sheet.core_novelty.map((item, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="font-mono-tech text-[#C8A96A]">0{i + 1}.</span>
+                      <li key={i} className="flex gap-2.5">
+                        <span className="tabular-nums font-semibold text-[var(--accent)]">
+                          {i + 1}.
+                        </span>
                         <span>{item}</span>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Card>
 
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6">
-                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    Architecture Flow
-                  </p>
-                  <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-[#F4F4F0]/85">
+                <Card className="p-6">
+                  <h2 className="text-sm font-semibold">Architecture flow</h2>
+                  <ul className="mt-3 space-y-2 text-sm text-[var(--text-muted)]">
                     {viva.cheat_sheet.architecture_flow.map((step, i) => (
-                      <li key={i} className="rounded border border-white/10 bg-[#0A0A0C] px-3 py-2">
+                      <li
+                        key={i}
+                        className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3 py-2"
+                      >
                         {step}
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Card>
 
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6">
-                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    Key Metrics to Quote Under Pressure
-                  </p>
-                  <ul className="mt-3 space-y-2 text-xs text-[#F4F4F0]/85">
+                <Card className="p-6">
+                  <h2 className="text-sm font-semibold">Key numbers to remember</h2>
+                  <ul className="mt-3 space-y-2 text-sm text-[var(--text-muted)]">
                     {viva.cheat_sheet.key_metrics_to_quote.map((m, i) => (
-                      <li key={i} className="flex items-center gap-2">
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#C8A96A]" />
+                      <li key={i} className="flex items-start gap-2">
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success)]" />
                         <span>{m}</span>
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Card>
 
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6">
-                  <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    Likely Weakness Rebuttals
-                  </p>
-                  <ul className="mt-3 space-y-2.5 text-xs leading-relaxed text-[#F4F4F0]/85">
+                <Card className="p-6">
+                  <h2 className="text-sm font-semibold">Handling tough objections</h2>
+                  <ul className="mt-3 space-y-2.5 text-sm text-[var(--text-muted)]">
                     {viva.cheat_sheet.likely_weakness_rebuttals.map((r, i) => (
-                      <li key={i} className="rounded border border-white/10 bg-[#0A0A0C] p-3">
+                      <li
+                        key={i}
+                        className="rounded-[8px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
+                      >
                         {r}
                       </li>
                     ))}
                   </ul>
-                </div>
+                </Card>
               </div>
             )}
 
-            {/* TAB 2: 30 PANEL QUESTIONS */}
-            {activeTab === 'questions' && (
+            {tab === 'questions' && (
               <div className="space-y-4">
-                <div className="flex flex-wrap gap-2">
-                  {categories.map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      onClick={() => setCategoryFilter(cat)}
-                      className={`rounded-md border px-3 py-1 font-mono-tech text-[11px] transition ${
-                        categoryFilter === cat
-                          ? 'border-[#C8A96A] bg-[#C8A96A]/15 text-[#C8A96A]'
-                          : 'border-white/10 bg-[#121216] text-[#F4F4F0]/65'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  ))}
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Select
+                    label="Category"
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                  >
+                    {categories.map((c) => (
+                      <option key={c} value={c}>
+                        {c === 'ALL' ? 'All categories' : c}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    label="Difficulty"
+                    value={difficultyFilter}
+                    onChange={(e) => setDifficultyFilter(e.target.value)}
+                  >
+                    {difficulties.map((d) => (
+                      <option key={d} value={d}>
+                        {d === 'ALL' ? 'All levels' : d}
+                      </option>
+                    ))}
+                  </Select>
+                  <Select
+                    label="Team role"
+                    value={roleFilter}
+                    onChange={(e) => setRoleFilter(e.target.value)}
+                  >
+                    {roles.map((r) => (
+                      <option key={r} value={r}>
+                        {r === 'ALL' ? 'All members' : r}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
 
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {filteredQuestions.map((q) => {
                     const isOpen = expandedQ === q.id;
                     return (
-                      <div
-                        key={q.id}
-                        className="rounded-xl border border-white/10 bg-[#121216] transition hover:border-white/20"
-                      >
+                      <Card key={q.id} className="overflow-hidden">
                         <button
                           type="button"
                           onClick={() => setExpandedQ(isOpen ? null : q.id)}
+                          aria-expanded={isOpen}
                           className="flex w-full items-start justify-between gap-4 p-4 text-left"
                         >
                           <div>
-                            <div className="flex flex-wrap items-center gap-2 font-mono-tech text-[10px]">
-                              <span className="text-[#C8A96A]">Q{q.id}</span>
-                              <span className="rounded bg-white/10 px-2 py-0.5 text-[#F4F4F0]/80">
-                                {q.category}
-                              </span>
-                              <span className="rounded border border-[#C8A96A]/30 px-2 py-0.5 text-[#C8A96A]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge tone="accent">Q{q.id}</Badge>
+                              <Badge>{q.category}</Badge>
+                              <Badge tone={q.difficulty === 'Grill' ? 'warning' : 'neutral'}>
                                 {q.difficulty}
-                              </span>
-                              {q.assigned_role && (
-                                <span className="text-[#F4F4F0]/50">{q.assigned_role}</span>
+                              </Badge>
+                              {q.assigned_role && <Badge>{q.assigned_role}</Badge>}
+                              {scoresByQ[q.id] !== undefined && (
+                                <Badge tone="success">Score: {scoresByQ[q.id]}/10</Badge>
                               )}
                             </div>
-                            <p className="mt-2 text-sm font-medium text-[#F4F4F0]">{q.question}</p>
+                            <p className="mt-2 text-sm font-semibold text-[var(--text)]">
+                              {q.question}
+                            </p>
                           </div>
                           {isOpen ? (
-                            <ChevronUp className="h-4 w-4 shrink-0 text-[#C8A96A]" />
+                            <ChevronUp className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                           ) : (
-                            <ChevronDown className="h-4 w-4 shrink-0 text-[#F4F4F0]/50" />
+                            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
                           )}
                         </button>
 
                         {isOpen && (
-                          <div className="space-y-3 border-t border-white/10 bg-[#0A0A0C] p-4 text-xs">
+                          <div className="space-y-3 border-t border-[var(--border)] bg-[var(--surface-subtle)] p-4 text-sm">
                             <div>
-                              <span className="font-mono-tech text-[10px] uppercase tracking-wider text-emerald-400">
-                                Ideal Panel Answer
-                              </span>
-                              <p className="mt-1 leading-relaxed text-[#F4F4F0]/90">
+                              <p className="text-xs font-semibold text-[var(--success)]">
+                                Recommended answer
+                              </p>
+                              <p className="mt-1 leading-relaxed text-[var(--text)]">
                                 {q.ideal_answer}
                               </p>
                             </div>
                             {q.follow_up_trap && (
-                              <div className="rounded border border-amber-400/20 bg-amber-500/5 p-2.5">
-                                <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#C8A96A]">
-                                  Follow-Up Trap to Watch For:
-                                </span>
-                                <p className="mt-0.5 text-[#F4F4F0]/75">{q.follow_up_trap}</p>
+                              <div className="rounded-[8px] border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+                                <span className="font-semibold text-[var(--warning)]">
+                                  Possible follow-up:
+                                </span>{' '}
+                                <span className="text-[var(--text-muted)]">{q.follow_up_trap}</span>
                               </div>
                             )}
                           </div>
                         )}
-                      </div>
+                      </Card>
                     );
                   })}
                 </div>
               </div>
             )}
 
-            {/* TAB 3: INTERACTIVE MOCK VIVA SIMULATOR */}
-            {activeTab === 'simulator' && currentSimQ && (
+            {tab === 'flashcards' && currentCard && (
+              <Card className="mx-auto max-w-2xl p-6 sm:p-8">
+                <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+                  <span>
+                    Card <strong className="tabular-nums">{cardIndex + 1}</strong> of{' '}
+                    <strong className="tabular-nums">{questions.length}</strong>
+                  </span>
+                  <div className="flex gap-1.5">
+                    <Badge>{currentCard.category}</Badge>
+                    <Badge>{currentCard.difficulty}</Badge>
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => setCardFlipped((f) => !f)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault();
+                      setCardFlipped((f) => !f);
+                    }
+                  }}
+                  className="mt-5 flex min-h-[220px] cursor-pointer flex-col justify-center rounded-[14px] border border-[var(--border)] bg-[var(--surface-subtle)] p-6 text-center transition hover:border-[var(--accent)]"
+                >
+                  {!cardFlipped ? (
+                    <>
+                      <p className="text-xs font-medium text-[var(--accent)]">Question (tap to flip)</p>
+                      <p className="mt-3 text-lg font-semibold leading-snug text-[var(--text)]">
+                        {currentCard.question}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs font-medium text-[var(--success)]">Ideal answer</p>
+                      <p className="mt-3 text-sm leading-relaxed text-[var(--text)]">
+                        {currentCard.ideal_answer}
+                      </p>
+                    </>
+                  )}
+                </div>
+
+                <div className="mt-5 flex items-center justify-between gap-3">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setCardIndex((i) => (i - 1 + questions.length) % questions.length);
+                      setCardFlipped(false);
+                    }}
+                  >
+                    Previous
+                  </Button>
+                  <Button variant="ghost" onClick={() => setCardFlipped((f) => !f)}>
+                    {cardFlipped ? 'Show question' : 'Reveal answer'}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      setCardIndex((i) => (i + 1) % questions.length);
+                      setCardFlipped(false);
+                    }}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </Card>
+            )}
+
+            {tab === 'simulator' && currentSimQ && (
               <div className="grid gap-6 lg:grid-cols-12">
-                <div className="space-y-4 rounded-xl border border-white/10 bg-[#121216] p-6 lg:col-span-7">
-                  <div className="flex items-center justify-between">
-                    <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                      Examiner Question {simIndex + 1} of {questions.length}
+                <Card className="space-y-4 p-6 lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[var(--text-muted)]">
+                      Question <strong className="tabular-nums">{simIndex + 1}</strong> of{' '}
+                      <strong className="tabular-nums">{questions.length}</strong>
                     </span>
-                    <button
-                      type="button"
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!timerRunning && secondsLeft === 0) setSecondsLeft(120);
+                          setTimerRunning((r) => !r);
+                        }}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                          secondsLeft <= 20
+                            ? 'border-red-500/40 bg-red-500/10 text-[var(--danger)]'
+                            : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text)]'
+                        }`}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        <span className="tabular-nums">{formatTimer(secondsLeft)}</span>
+                        <span>{timerRunning ? 'Pause' : 'Start timer'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSecondsLeft(120);
+                          setTimerRunning(false);
+                        }}
+                        aria-label="Reset timer"
+                        className="rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--text)]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <h2 className="text-xl font-semibold leading-snug">{currentSimQ.question}</h2>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-[var(--text-muted)]">
+                        Your defense answer
+                      </span>
+                      <Button size="sm" variant="secondary" onClick={toggleVoiceInput}>
+                        {listening ? (
+                          <MicOff className="h-3.5 w-3.5 text-[var(--danger)]" />
+                        ) : (
+                          <Mic className="h-3.5 w-3.5 text-[var(--accent)]" />
+                        )}
+                        <span>{listening ? 'Listening...' : 'Speak answer'}</span>
+                      </Button>
+                    </div>
+                    <Textarea
+                      rows={5}
+                      value={studentAnswer}
+                      onChange={(e) => setStudentAnswer(e.target.value)}
+                      placeholder="Explain your architecture, trade-offs, or results clearly..."
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      loading={grading}
+                      disabled={!studentAnswer.trim()}
+                      onClick={() => handleGradeAnswer(currentSimQ)}
+                      className="flex-1"
+                    >
+                      {grading ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Evaluating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-4 w-4" />
+                          <span>Grade my answer</span>
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      variant="secondary"
                       onClick={() => {
                         setSimIndex((i) => (i + 1) % questions.length);
                         setStudentAnswer('');
                         setGradeResult(null);
+                        setSecondsLeft(120);
+                        setTimerRunning(false);
                       }}
-                      className="rounded border border-white/15 px-3 py-1 font-mono-tech text-[11px] hover:border-[#C8A96A]"
                     >
-                      Next Question →
-                    </button>
+                      Next question →
+                    </Button>
                   </div>
+                </Card>
 
-                  <h3 className="font-editorial text-2xl leading-snug text-[#F4F4F0]">
-                    &ldquo;{currentSimQ.question}&rdquo;
-                  </h3>
-
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label className="font-mono-tech text-[10px] uppercase tracking-wider text-[#F4F4F0]/60">
-                        Your Spoken / Written Defense
-                      </label>
-                      <button
-                        type="button"
-                        onClick={toggleVoiceInput}
-                        className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-[11px] transition ${
-                          listening
-                            ? 'bg-red-500/20 text-red-300'
-                            : 'border border-white/15 bg-[#0A0A0C] text-[#F4F4F0]/80'
-                        }`}
-                      >
-                        {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5 text-[#C8A96A]" />}
-                        <span>{listening ? 'Stop Mic' : 'Dictate Answer'}</span>
-                      </button>
-                    </div>
-                    <textarea
-                      rows={5}
-                      value={studentAnswer}
-                      onChange={(e) => setStudentAnswer(e.target.value)}
-                      placeholder="Explain your design choice, complexity, or evaluation results concisely as if addressing an external examiner..."
-                      className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] p-3.5 text-sm text-[#F4F4F0] outline-none focus:border-[#C8A96A]"
-                    />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={grading || !studentAnswer.trim()}
-                    onClick={() => handleGradeAnswer(currentSimQ)}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#C8A96A] px-4 py-3 text-sm font-medium text-[#0A0A0C] transition hover:bg-[#d8bb7f] disabled:opacity-50"
-                  >
-                    {grading ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Examiner Evaluating Response...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="h-4 w-4" />
-                        <span>Submit for Real-Time Examiner Grading</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                <div className="rounded-xl border border-white/10 bg-[#121216] p-6 lg:col-span-5">
-                  <div className="flex items-center gap-2 font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                    <Award className="h-4 w-4" />
-                    <span>Examiner Scorecard</span>
+                <Card className="p-6 lg:col-span-5">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Award className="h-4 w-4 text-[var(--accent)]" />
+                    <span>Examiner feedback</span>
                   </div>
 
                   {!gradeResult ? (
-                    <p className="mt-4 text-xs leading-relaxed text-[#F4F4F0]/55">
-                      Submit your response to receive a 1–10 panel grade, missing technical points,
-                      and a polished 2-sentence authoritative phrasing.
+                    <p className="mt-4 text-sm leading-relaxed text-[var(--text-muted)]">
+                      Submit an answer to see your score out of 10, what you missed, and a sharper
+                      way to phrase it in front of the panel.
                     </p>
                   ) : (
-                    <div className="mt-4 space-y-4 text-xs">
-                      <div className="flex items-baseline justify-between border-b border-white/10 pb-3">
-                        <span className="font-editorial text-4xl text-[#C8A96A]">
+                    <div className="mt-4 space-y-4 text-sm">
+                      <div className="flex items-baseline justify-between border-b border-[var(--border)] pb-3">
+                        <span className="tabular-nums text-4xl font-semibold text-[var(--accent)]">
                           {gradeResult.score}/10
                         </span>
-                        <span className="rounded bg-white/10 px-2.5 py-1 font-mono-tech text-[11px]">
+                        <Badge tone={gradeResult.score >= 7 ? 'success' : 'warning'}>
                           {gradeResult.verdict}
-                        </span>
+                        </Badge>
                       </div>
                       <div>
-                        <p className="font-mono-tech text-[10px] uppercase text-emerald-400">
-                          Strengths
+                        <p className="text-xs font-semibold text-[var(--success)]">What worked</p>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                          {gradeResult.strengths}
                         </p>
-                        <p className="mt-1 text-[#F4F4F0]/85">{gradeResult.strengths}</p>
                       </div>
                       <div>
-                        <p className="font-mono-tech text-[10px] uppercase text-amber-300">
-                          Missing Technical Points
+                        <p className="text-xs font-semibold text-[var(--warning)]">
+                          Points to add
                         </p>
-                        <p className="mt-1 text-[#F4F4F0]/85">{gradeResult.missing_points}</p>
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
+                          {gradeResult.missing_points}
+                        </p>
                       </div>
-                      <div className="rounded-lg border border-[#C8A96A]/30 bg-[#0A0A0C] p-3">
-                        <p className="font-mono-tech text-[10px] uppercase text-[#C8A96A]">
-                          Polished Panel Delivery
+                      <div className="rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
+                        <p className="text-xs font-semibold text-[var(--accent)]">
+                          Stronger phrasing
                         </p>
-                        <p className="mt-1 leading-relaxed text-[#F4F4F0]">
+                        <p className="mt-1 text-xs leading-relaxed text-[var(--text)]">
                           {gradeResult.polished_response}
                         </p>
                       </div>
                     </div>
                   )}
-                </div>
+                </Card>
               </div>
             )}
           </div>
@@ -606,6 +795,7 @@ export default function VivaStudioPage({
           itemType={payModal.itemType}
           title={payModal.title}
           description={payModal.description}
+          unlocks={payModal.unlocks}
           amountInr={payModal.amount}
           onSuccess={(updated) => {
             if (updated) setProject(updated);
@@ -619,3 +809,15 @@ export default function VivaStudioPage({
   );
 }
 
+export default function VivaStudioPage({
+  params,
+}: {
+  params: Promise<{ projectId: string }>;
+}) {
+  const { projectId } = use(params);
+  return (
+    <RequireAuth>
+      <VivaContent projectId={projectId} />
+    </RequireAuth>
+  );
+}

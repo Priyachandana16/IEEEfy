@@ -10,33 +10,17 @@ export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null;
 
-const LOCAL_USER_KEY = 'ieeefy_user_profile';
+const LOCAL_USER_KEY = 'ieeefy_session_profile';
 
-export function getStoredProfile(): UserProfile {
-  if (typeof window === 'undefined') {
-    return {
-      id: 'demo-user',
-      full_name: 'Aarav Sharma',
-      email: 'aarav.sharma@iitb.ac.in',
-      role: 'student',
-      institution_name: 'Department of Computer Science',
-      credits_balance: 120,
-    };
-  }
+export function getStoredProfile(): UserProfile | null {
+  if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(LOCAL_USER_KEY);
-    if (raw) return JSON.parse(raw);
+    if (!raw) return null;
+    return JSON.parse(raw) as UserProfile;
   } catch {
-    // ignore storage errors
+    return null;
   }
-  return {
-    id: 'demo-user',
-    full_name: 'Aarav Sharma',
-    email: 'aarav.sharma@iitb.ac.in',
-    role: 'student',
-    institution_name: 'Department of Computer Science',
-    credits_balance: 120,
-  };
 }
 
 export function saveStoredProfile(profile: UserProfile): void {
@@ -56,4 +40,3 @@ export function clearStoredProfile(): void {
     // ignore
   }
 }
-

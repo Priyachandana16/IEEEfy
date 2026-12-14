@@ -224,11 +224,40 @@ def get_project(project_id: str) -> Optional[Dict[str, Any]]:
 def list_projects(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
     conn = get_conn()
     if user_id and user_id != "all":
-        rows = conn.execute("SELECT * FROM projects WHERE user_id = ? ORDER BY updated_at DESC", (user_id,)).fetchall()
+        rows = conn.execute(
+            "SELECT * FROM projects WHERE user_id = ? OR id = 'demo-ieee-transformer' ORDER BY updated_at DESC",
+            (user_id,),
+        ).fetchall()
     else:
         rows = conn.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall()
     conn.close()
     return [_row_to_project(r) for r in rows]
+
+
+def delete_project(project_id: str) -> bool:
+    if project_id == "demo-ieee-transformer":
+        return False
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM visual_edits WHERE project_id = ?", (project_id,))
+    cur.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    deleted = cur.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+
+def list_transactions(user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    conn = get_conn()
+    if user_id and user_id != "all":
+        rows = conn.execute(
+            "SELECT * FROM transactions WHERE user_id = ? ORDER BY created_at DESC",
+            (user_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute("SELECT * FROM transactions ORDER BY created_at DESC").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 def update_project(project_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:

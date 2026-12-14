@@ -1,212 +1,388 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Crop, FileText, Mic, Plus, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import {
+  Copy,
+  Download,
+  FileText,
+  Mic,
+  Plus,
+  Receipt,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { RequireAuth, useAuth } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
+import { PdfThumbnail } from '@/components/PdfThumbnail';
+import {
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  EmptyState,
+  Select,
+  Skeleton,
+  Tabs,
+  useToast,
+} from '@/components/ui';
 import { api } from '@/lib/api';
-import { getStoredProfile } from '@/lib/supabase';
 import { getTemplateMeta } from '@/lib/templates';
-import { Project, UserProfile } from '@/lib/types';
+import { Project, TransactionRecord } from '@/lib/types';
 
-const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  draft: { label: 'Draft', cls: 'border-[#E5E4DF] bg-[#FAF9F6] text-[#5A5A5E]' },
-  outlined: { label: 'Script Ready', cls: 'border-amber-200 bg-amber-50 text-amber-800' },
-  drafting: { label: 'Drafting', cls: 'border-blue-200 bg-blue-50 text-blue-800' },
-  refining: { label: 'Refining', cls: 'border-indigo-200 bg-indigo-50 text-indigo-800' },
-  plagiarism_cleared: {
-    label: 'Plagiarism Cleared',
-    cls: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-  },
-  published: { label: 'Published', cls: 'border-[#C8A96A] bg-[#C8A96A]/15 text-[#854D0E]' },
+const STATUS_BADGE: Record<string, { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' }> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  outlined: { label: 'Outline ready', tone: 'warning' },
+  drafting: { label: 'Drafting', tone: 'accent' },
+  refining: { label: 'Edited', tone: 'accent' },
+  plagiarism_cleared: { label: 'Originality checked', tone: 'success' },
+  published: { label: 'Ready', tone: 'success' },
 };
 
-export default function DashboardPage() {
+function DashboardContent() {
+  const { profile } = useAuth();
+  const { pushToast } = useToast();
+
+  const [tab, setTab] = useState('papers');
   const [projects, setProjects] = useState<Project[]>([]);
-  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState<'updated' | 'title' | 'pages'>('updated');
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (!profile) return;
+    setLoading(true);
+    try {
+      const [projRes, txRes] = await Promise.all([
+        api.listProjects(profile.id),
+        api.listTransactions(profile.id),
+      ]);
+      setProjects(projRes.projects);
+      setTransactions(txRes.transactions);
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Could not load dashboard',
+        description: err instanceof Error ? err.message : 'Check that the backend is running.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [profile, pushToast]);
 
   useEffect(() => {
-    setProfile(getStoredProfile());
-    api
-      .listProjects('all')
-      .then((res) => setProjects(res.projects))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Backend unavailable'))
-      .finally(() => setLoading(false));
-  }, []);
+    loadData();
+  }, [loadData]);
 
-  const vivaReadyCount = projects.filter((p) => p.viva_unlocked).length;
-  const clearedCount = projects.filter((p) => p.plagiarism_shield_unlocked).length;
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = q
+      ? projects.filter(
+          (p) =>
+            p.title.toLowerCase().includes(q) ||
+            getTemplateMeta(p.template_id).name.toLowerCase().includes(q)
+        )
+      : [...projects];
+
+    if (sortBy === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sortBy === 'pages') list.sort((a, b) => (b.page_count || 0) - (a.page_count || 0));
+    else list.sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''));
+    return list;
+  }, [projects, search, sortBy]);
+
+  const handleDuplicate = async (p: Project) => {
+    try {
+      const res = await api.duplicateProject(p.id, profile?.id);
+      setProjects((prev) => [res.project, ...prev]);
+      pushToast({ tone: 'success', title: 'Paper duplicated' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Duplicate failed',
+        description: err instanceof Error ? err.message : 'Unable to duplicate paper.',
+      });
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteProject(deleteTarget.id);
+      setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      pushToast({ tone: 'success', title: 'Paper deleted' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Delete failed',
+        description: err instanceof Error ? err.message : 'Unable to delete paper.',
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#111111]">
-      <Navbar theme="light" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <Navbar />
 
-      <main className="mx-auto max-w-7xl px-4 py-12 sm:px-8">
-        <div className="flex flex-col justify-between gap-6 border-b border-[#E5E4DF] pb-8 md:flex-row md:items-end">
+      <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <div className="flex flex-col justify-between gap-4 border-b border-[var(--border)] pb-6 sm:flex-row sm:items-end">
           <div>
-            <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-              Scholar Command Center
-            </p>
-            <h1 className="mt-2 font-editorial text-4xl sm:text-5xl">
-              Welcome back, {profile?.full_name?.split(' ')[0] || 'Scholar'}.
+            <h1 className="font-display text-3xl font-medium sm:text-4xl">
+              {profile?.full_name ? `${profile.full_name.split(' ')[0]}'s papers` : 'Your papers'}
             </h1>
-            <p className="mt-2 text-sm text-[#5A5A5E]">
-              {profile?.institution_name || 'Engineering Research Workspace'} • Role:{' '}
-              <span className="font-mono-tech uppercase text-[#111111]">
-                {profile?.role || 'student'}
-              </span>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              {profile?.institution_name || 'Personal workspace'}
             </p>
           </div>
-
-          <Link
-            href="/new"
-            className="inline-flex items-center gap-2 rounded-lg bg-[#111111] px-5 py-3 text-sm font-medium text-[#FAF9F6] transition hover:bg-[#27272b]"
-          >
-            <Plus className="h-4 w-4 text-[#C8A96A]" />
-            <span>New Manuscript Wizard</span>
+          <Link href="/new">
+            <Button>
+              <Plus className="h-4 w-4" />
+              <span>Create new paper</span>
+            </Button>
           </Link>
         </div>
 
-        {/* QUICK STATS */}
-        <div className="mt-8 grid gap-4 sm:grid-cols-3">
-          <div className="editorial-card rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                Remaining Credits
-              </span>
-              <Sparkles className="h-4 w-4 text-[#C8A96A]" />
-            </div>
-            <p className="mt-2 font-editorial text-4xl">{profile?.credits_balance ?? 100}</p>
-            <p className="mt-1 text-xs text-[#5A5A5E]">Free outline & Page-1 previews active</p>
-          </div>
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+          <Tabs
+            value={tab}
+            onChange={setTab}
+            items={[
+              { id: 'papers', label: `Papers (${projects.length})` },
+              { id: 'receipts', label: `Usage & receipts (${transactions.length})` },
+            ]}
+          />
 
-          <div className="editorial-card rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                Active Manuscripts
-              </span>
-              <Users className="h-4 w-4 text-[#C8A96A]" />
-            </div>
-            <p className="mt-2 font-editorial text-4xl">{projects.length}</p>
-            <p className="mt-1 text-xs text-[#5A5A5E]">
-              {clearedCount} cleared Antigravity Plagiarism Shield
-            </p>
-          </div>
-
-          <div className="editorial-card rounded-xl p-5">
-            <div className="flex items-center justify-between">
-              <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                Viva Prep Sessions
-              </span>
-              <Mic className="h-4 w-4 text-[#C8A96A]" />
-            </div>
-            <p className="mt-2 font-editorial text-4xl">{vivaReadyCount}</p>
-            <p className="mt-1 text-xs text-[#5A5A5E]">30-question defense & mock grading rooms</p>
-          </div>
-        </div>
-
-        {/* MANUSCRIPTS LIST */}
-        <div className="mt-10">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-editorial text-2xl">Your Manuscripts</h2>
-            <span className="font-mono-tech text-xs text-[#5A5A5E]">
-              {loading ? 'Syncing...' : `${projects.length} projects`}
-            </span>
-          </div>
-
-          {error && (
-            <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
-              Backend API note: {error}. Start the FastAPI service on port 8000 to view and edit
-              live manuscripts.
-            </div>
-          )}
-
-          {!loading && projects.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#E5E4DF] bg-white p-12 text-center">
-              <FileText className="mx-auto h-8 w-8 text-[#C8A96A]" />
-              <h3 className="mt-3 font-editorial text-2xl">No manuscripts drafted yet</h3>
-              <p className="mx-auto mt-2 max-w-md text-xs text-[#5A5A5E]">
-                Start the 4-step wizard to ingest a GitHub repository and base PDF into an
-                authentic IEEE, Elsevier, or Springer manuscript.
-              </p>
-              <Link
-                href="/new"
-                className="mt-5 inline-flex items-center gap-2 rounded-md bg-[#111111] px-5 py-2.5 text-xs font-medium text-white"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Create First Paper</span>
-              </Link>
-            </div>
-          ) : (
-            <div className="grid gap-4">
-              {projects.map((proj) => {
-                const tpl = getTemplateMeta(proj.template_id);
-                const badge = STATUS_BADGE[proj.status] || STATUS_BADGE.draft;
-                return (
-                  <div
-                    key={proj.id}
-                    className="editorial-card flex flex-col justify-between gap-5 rounded-xl p-6 lg:flex-row lg:items-center"
-                  >
-                    <div className="space-y-2">
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <span
-                          className={`rounded-full border px-2.5 py-0.5 font-mono-tech text-[10px] font-medium ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                        <span className="font-mono-tech text-[11px] text-[#5A5A5E]">
-                          {tpl.short_name} • {proj.target_pages} Pages target
-                        </span>
-                        {proj.is_paid && (
-                          <span className="rounded bg-[#111111] px-2 py-0.5 font-mono-tech text-[10px] text-[#C8A96A]">
-                            UNLOCKED
-                          </span>
-                        )}
-                      </div>
-
-                      <h3 className="font-editorial text-2xl leading-snug text-[#111111]">
-                        {proj.title}
-                      </h3>
-                      <p className="text-xs text-[#5A5A5E]">{proj.authors}</p>
-
-                      <div className="flex flex-wrap items-center gap-4 pt-1 font-mono-tech text-[11px] text-[#5A5A5E]">
-                        <span className="flex items-center gap-1">
-                          <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
-                          Similarity: <strong className="text-[#111111]">{proj.similarity_score}%</strong>
-                        </span>
-                        <span>
-                          AI Risk: <strong className="text-[#111111]">{proj.ai_score}%</strong>
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <Link
-                        href={`/viva/${proj.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3.5 py-2 text-xs font-medium text-[#111111] transition hover:border-[#111111]"
-                      >
-                        <Mic className="h-3.5 w-3.5 text-[#C8A96A]" />
-                        <span>Viva Studio</span>
-                      </Link>
-                      <Link
-                        href={`/workspace/${proj.id}`}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#111111] px-4 py-2 text-xs font-medium text-[#FAF9F6] transition hover:bg-[#27272b]"
-                      >
-                        <Crop className="h-3.5 w-3.5 text-[#C8A96A]" />
-                        <span>Open Visual Studio</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </div>
-                  </div>
-                );
-              })}
+          {tab === 'papers' && (
+            <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto">
+              <div className="relative flex-1 sm:w-64">
+                <Search className="pointer-events-none absolute top-3 left-3 h-4 w-4 text-[var(--text-muted)]" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search papers..."
+                  aria-label="Search papers"
+                  className="min-h-[40px] w-full rounded-[10px] border border-[var(--border)] bg-[var(--surface)] py-2 pr-3 pl-9 text-sm outline-none focus:border-[var(--accent)]"
+                />
+              </div>
+              <div className="w-40">
+                <Select
+                  aria-label="Sort papers"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as 'updated' | 'title' | 'pages')}
+                >
+                  <option value="updated">Last edited</option>
+                  <option value="title">Title (A–Z)</option>
+                  <option value="pages">Page count</option>
+                </Select>
+              </div>
             </div>
           )}
         </div>
+
+        {tab === 'papers' ? (
+          <div className="mt-8">
+            {loading ? (
+              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                {[1, 2, 3].map((i) => (
+                  <Card key={i} className="space-y-3 p-4">
+                    <Skeleton className="aspect-[8.5/11] w-full" />
+                    <Skeleton className="h-5 w-3/4" />
+                    <Skeleton className="h-4 w-1/2" />
+                  </Card>
+                ))}
+              </div>
+            ) : filtered.length === 0 ? (
+              <EmptyState
+                icon={<FileText className="h-5 w-5" />}
+                title={search ? 'No matching papers' : 'Create your first paper'}
+                description={
+                  search
+                    ? 'Try clearing your search filter.'
+                    : 'Upload your project ZIP or GitHub link to draft a formatted IEEE, Springer, or Elsevier paper.'
+                }
+                action={
+                  <Link href="/new">
+                    <Button>Create your first paper</Button>
+                  </Link>
+                }
+              />
+            ) : (
+              <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                {filtered.map((proj) => {
+                  const tpl = getTemplateMeta(proj.template_id);
+                  const badge = STATUS_BADGE[proj.status] || STATUS_BADGE.draft;
+                  const isSample = proj.id === 'demo-ieee-transformer';
+
+                  return (
+                    <Card key={proj.id} className="flex flex-col justify-between overflow-hidden p-4">
+                      <div>
+                        <Link href={`/workspace/${proj.id}`} className="block">
+                          <PdfThumbnail
+                            pdfUrl={api.pdfUrl(proj.id)}
+                            alt={`First page of ${proj.title}`}
+                            className="max-h-56"
+                          />
+                        </Link>
+
+                        <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                          <Badge tone={badge.tone}>{badge.label}</Badge>
+                          <Badge tone={proj.is_paid ? 'success' : 'neutral'}>
+                            {proj.is_paid ? 'Unlocked' : 'Free preview'}
+                          </Badge>
+                          {isSample && <Badge tone="accent">Sample</Badge>}
+                        </div>
+
+                        <Link href={`/workspace/${proj.id}`}>
+                          <h2 className="mt-2.5 line-clamp-2 text-base font-semibold text-[var(--text)] hover:text-[var(--accent)]">
+                            {proj.title}
+                          </h2>
+                        </Link>
+
+                        <p className="mt-1 text-xs text-[var(--text-muted)]">
+                          {tpl.short_name} •{' '}
+                          <span className="tabular-nums">{proj.page_count || proj.target_pages}</span>{' '}
+                          pages • Edited {new Date(proj.updated_at).toLocaleDateString('en-IN')}
+                        </p>
+                      </div>
+
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+                        <Link href={`/workspace/${proj.id}`}>
+                          <Button size="sm">Open studio</Button>
+                        </Link>
+
+                        <div className="flex items-center gap-1">
+                          <a
+                            href={api.exportUrl(proj.id, 'pdf')}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label="Download PDF"
+                            title="Download PDF"
+                            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            <Download className="h-4 w-4" />
+                          </a>
+                          <Link
+                            href={`/viva/${proj.id}`}
+                            aria-label="Viva prep"
+                            title="Viva prep"
+                            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            <Mic className="h-4 w-4" />
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicate(proj)}
+                            aria-label="Duplicate paper"
+                            title="Duplicate"
+                            className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            <Copy className="h-4 w-4" />
+                          </button>
+                          {!isSample && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(proj)}
+                              aria-label="Delete paper"
+                              title="Delete"
+                              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="mt-8">
+            {transactions.length === 0 ? (
+              <EmptyState
+                icon={<Receipt className="h-5 w-5" />}
+                title="No payments yet"
+                description="All your UPI and card receipts will appear here after you unlock a paper, originality pass, or Viva room."
+              />
+            ) : (
+              <Card className="overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-xs text-[var(--text-muted)]">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Date</th>
+                        <th className="px-4 py-3 font-medium">Item</th>
+                        <th className="px-4 py-3 font-medium">Order ID</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 text-right font-medium">Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {transactions.map((tx) => (
+                        <tr key={tx.id}>
+                          <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
+                            {new Date(tx.created_at).toLocaleDateString('en-IN')}
+                          </td>
+                          <td className="px-4 py-3 font-medium capitalize">
+                            {tx.item_type.replace('_', ' ')}
+                          </td>
+                          <td className="font-code px-4 py-3 text-xs text-[var(--text-muted)]">
+                            {tx.razorpay_order_id}
+                          </td>
+                          <td className="px-4 py-3">
+                            <Badge tone={tx.status === 'paid' ? 'success' : 'neutral'}>
+                              {tx.status}
+                            </Badge>
+                          </td>
+                          <td className="tabular-nums px-4 py-3 text-right font-semibold">
+                            ₹{tx.amount_inr}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            )}
+          </div>
+        )}
       </main>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Delete paper?"
+        description="This permanently removes the manuscript and its edit history."
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-[var(--text-muted)]">
+            Are you sure you want to delete <strong className="text-[var(--text)]">{deleteTarget?.title}</strong>?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button variant="danger" loading={deleting} onClick={handleConfirmDelete}>
+              Delete paper
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
 
+export default function DashboardPage() {
+  return (
+    <RequireAuth>
+      <DashboardContent />
+    </RequireAuth>
+  );
+}

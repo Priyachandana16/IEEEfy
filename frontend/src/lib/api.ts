@@ -1,5 +1,13 @@
 export const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 
+export class PaymentRequiredError extends Error {
+  status = 402;
+  constructor(message: string) {
+    super(message);
+    this.name = 'PaymentRequiredError';
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -13,13 +21,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       // ignore json parse failure
     }
+    if (res.status === 402) {
+      throw new PaymentRequiredError(detail);
+    }
     throw new Error(detail);
   }
   return res.json();
 }
 
 export const api = {
-  health: () => request<{ status: string; openai_configured: boolean; razorpay_configured: boolean }>('/health'),
+  health: () =>
+    request<{ status: string; openai_configured: boolean; razorpay_configured: boolean }>('/health'),
 
   syncProfile: (payload: {
     id?: string;
@@ -42,6 +54,31 @@ export const api = {
   getProject: (projectId: string) =>
     request<{ project: import('./types').Project; visual_edits: import('./types').VisualEdit[] }>(
       `/api/projects/${projectId}`
+    ),
+
+  deleteProject: (projectId: string) =>
+    request<{ deleted: boolean; project_id: string }>(`/api/projects/${projectId}`, {
+      method: 'DELETE',
+    }),
+
+  duplicateProject: (projectId: string, userId?: string) =>
+    request<{ project: import('./types').Project }>(`/api/projects/${projectId}/duplicate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: userId }),
+    }),
+
+  updateBlockContent: (
+    projectId: string,
+    payload: { block_id: string; heading?: string; content: string; change_summary?: string }
+  ) =>
+    request<{ project: import('./types').Project; visual_edits: import('./types').VisualEdit[] }>(
+      `/api/projects/${projectId}/content`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
     ),
 
   wizardIngest: (formData: FormData) =>
@@ -96,7 +133,12 @@ export const api = {
   ) =>
     request<{
       project: import('./types').Project;
-      edit: { block_id: string; change_summary: string };
+      edit: {
+        block_id: string;
+        change_summary: string;
+        previous_block?: string;
+        updated_block?: string;
+      };
       visual_edits: import('./types').VisualEdit[];
     }>(`/api/projects/${projectId}/visual-patch`, {
       method: 'POST',
@@ -169,11 +211,19 @@ export const api = {
     item_type: string;
     quantity?: number;
   }) =>
-    request<{ verified: boolean; project?: import('./types').Project }>('/api/payments/verify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }),
+    request<{ verified: boolean; project?: import('./types').Project; transaction?: import('./types').TransactionRecord }>(
+      '/api/payments/verify',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  listTransactions: (userId?: string) =>
+    request<{ transactions: import('./types').TransactionRecord[] }>(
+      `/api/transactions${userId ? `?user_id=${encodeURIComponent(userId)}` : ''}`
+    ),
 
   submitInstitutionInquiry: (payload: {
     institution_name: string;
@@ -193,10 +243,12 @@ export const api = {
   pdfUrl: (projectId: string, cacheBust?: string | number) =>
     `${API_BASE}/api/projects/${projectId}/export/pdf${cacheBust ? `?v=${cacheBust}` : ''}`,
 
+  templateSamplePdfUrl: (templateId: string) =>
+    `${API_BASE}/api/templates/${encodeURIComponent(templateId)}/sample.pdf`,
+
   exportUrl: (projectId: string, fmt: 'pdf' | 'docx' | 'tex') =>
     `${API_BASE}/api/projects/${projectId}/export/${fmt}`,
 
   mediaUrl: (projectId: string, filename: string) =>
     `${API_BASE}/api/projects/${projectId}/media/${encodeURIComponent(filename)}`,
 };
-

@@ -2,70 +2,123 @@
 
 import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { motion } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   Check,
   CheckCircle2,
-  FileCode2,
-  FileUp,
-  GitBranch,
+  ClipboardList,
   ImagePlus,
-  Layers,
   Loader2,
   Plus,
   Sparkles,
   Trash2,
 } from 'lucide-react';
+import { RequireAuth, useAuth } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
 import { RazorpayModal } from '@/components/RazorpayModal';
+import {
+  Badge,
+  Button,
+  Card,
+  Dropzone,
+  Input,
+  Progress,
+  Select,
+  Sheet,
+  Stepper,
+  Textarea,
+  useToast,
+} from '@/components/ui';
 import { api } from '@/lib/api';
-import { getStoredProfile } from '@/lib/supabase';
 import { PUBLICATION_TEMPLATES, getTemplateMeta } from '@/lib/templates';
 import { Project } from '@/lib/types';
+
+const DRAFT_STORAGE_PREFIX = 'ieeefy_wizard_draft_';
 
 function WizardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { profile } = useAuth();
+  const { pushToast } = useToast();
+
   const initialTemplate = searchParams.get('template') || 'ieee_conf';
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [summaryOpen, setSummaryOpen] = useState(false);
 
-  // Step 1: Ingestion
+  // Step 1: Project details
   const [title, setTitle] = useState('');
-  const [authors, setAuthors] = useState('Aarav Sharma, Priya Nair — Dept. of CSE');
+  const [authors, setAuthors] = useState('');
   const [githubUrl, setGithubUrl] = useState('');
   const [description, setDescription] = useState('');
-  const [keyPoints, setKeyPoints] = useState<string[]>([
-    'Core system architecture and module interactions',
-    'Quantitative benchmark metrics vs baseline',
-  ]);
+  const [keyPoints, setKeyPoints] = useState<string[]>([]);
   const [newPoint, setNewPoint] = useState('');
   const [basePdf, setBasePdf] = useState<File | null>(null);
   const [repoZip, setRepoZip] = useState<File | null>(null);
 
-  // Step 2: Template & Layout
+  // Step 2: Template & pages
   const [templateId, setTemplateId] = useState(initialTemplate);
   const [targetPages, setTargetPages] = useState(6);
 
-  // Step 3: Script & Media Slotter
+  // Step 3: Outline & figures
   const [ingesting, setIngesting] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
   const [slotBusy, setSlotBusy] = useState<string | null>(null);
   const [aiPaySlotId, setAiPaySlotId] = useState<string | null>(null);
 
-  // Step 4: Synthesis Progress
+  // Step 4: Generation progress
   const [synthStage, setSynthStage] = useState(0);
-  const [error, setError] = useState('');
+  const [validationError, setValidationError] = useState('');
 
+  // Hydrate autosaved draft & user's own name (never a stranger's)
   useEffect(() => {
-    const p = getStoredProfile();
-    if (p?.full_name && authors.startsWith('Aarav Sharma')) {
-      setAuthors(`${p.full_name} — ${p.institution_name || 'Dept. of Engineering'}`);
+    if (!profile) return;
+    try {
+      const saved = window.localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${profile.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.title) setTitle(parsed.title);
+        if (parsed.authors) setAuthors(parsed.authors);
+        if (parsed.githubUrl) setGithubUrl(parsed.githubUrl);
+        if (parsed.description) setDescription(parsed.description);
+        if (Array.isArray(parsed.keyPoints)) setKeyPoints(parsed.keyPoints);
+        if (parsed.templateId && !searchParams.get('template')) setTemplateId(parsed.templateId);
+        if (parsed.targetPages) setTargetPages(parsed.targetPages);
+      } else if (profile.full_name) {
+        setAuthors(
+          profile.institution_name
+            ? `${profile.full_name} — ${profile.institution_name}`
+            : profile.full_name
+        );
+      }
+    } catch {
+      // ignore localStorage read errors
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [profile, searchParams]);
+
+  // Autosave every field
+  useEffect(() => {
+    if (!profile) return;
+    try {
+      window.localStorage.setItem(
+        `${DRAFT_STORAGE_PREFIX}${profile.id}`,
+        JSON.stringify({
+          title,
+          authors,
+          githubUrl,
+          description,
+          keyPoints,
+          templateId,
+          targetPages,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [profile, title, authors, githubUrl, description, keyPoints, templateId, targetPages]);
 
   const addKeyPoint = () => {
     const trimmed = newPoint.trim();
@@ -74,23 +127,23 @@ function WizardContent() {
     setNewPoint('');
   };
 
-  const handleIngestAndBuildOutline = async () => {
+  const handleBuildOutline = async () => {
     if (!title.trim() || !description.trim()) {
-      setError('Please provide both a Paper Title and Project Description.');
+      setValidationError('Enter both a paper title and a short description of your project.');
       return;
     }
-    setError('');
+    setValidationError('');
     setIngesting(true);
     try {
       const fd = new FormData();
       fd.append('title', title.trim());
-      fd.append('authors', authors.trim() || 'Research Author');
+      fd.append('authors', authors.trim() || profile?.full_name || 'Author');
       fd.append('template_id', templateId);
       fd.append('target_pages', String(targetPages));
       fd.append('github_url', githubUrl.trim());
       fd.append('description', description.trim());
       fd.append('key_points_json', JSON.stringify(keyPoints));
-      fd.append('user_id', getStoredProfile().id || 'demo-user');
+      fd.append('user_id', profile?.id || 'guest');
       if (basePdf) fd.append('base_pdf', basePdf);
       if (repoZip) fd.append('repo_zip', repoZip);
 
@@ -98,21 +151,68 @@ function WizardContent() {
       setProject(res.project);
       setStep(3);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ingestion failed');
+      setValidationError(err instanceof Error ? err.message : 'Could not analyze project files.');
     } finally {
       setIngesting(false);
     }
   };
 
+  const moveSection = (index: number, dir: -1 | 1) => {
+    if (!project?.outline_script?.sections) return;
+    const list = [...project.outline_script.sections];
+    const target = index + dir;
+    if (target < 0 || target >= list.length) return;
+    const [moved] = list.splice(index, 1);
+    list.splice(target, 0, moved);
+    setProject({
+      ...project,
+      outline_script: { ...project.outline_script, sections: list },
+    });
+  };
+
+  const removeSection = (index: number) => {
+    if (!project?.outline_script?.sections) return;
+    const list = project.outline_script.sections.filter((_, i) => i !== index);
+    setProject({
+      ...project,
+      outline_script: { ...project.outline_script, sections: list },
+    });
+  };
+
+  const addSection = () => {
+    if (!project) return;
+    const current = project.outline_script?.sections || [];
+    const nextIdx = current.length + 1;
+    setProject({
+      ...project,
+      outline_script: {
+        ...project.outline_script,
+        sections: [
+          ...current,
+          {
+            block_id: `blk_sec_${nextIdx}`,
+            heading: `Section ${nextIdx}`,
+            purpose: 'Describe your methodology or results here.',
+            target_words: 400,
+          },
+        ],
+      },
+    });
+  };
+
   const handleUploadSlotFile = async (slotId: string, file: File) => {
     if (!project) return;
     setSlotBusy(slotId);
-    setError('');
     try {
       const res = await api.uploadSlotImage(project.id, slotId, file);
       setProject(res.project);
+      pushToast({ tone: 'success', title: 'Figure image attached' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Image upload failed');
+      pushToast({
+        tone: 'error',
+        title: 'Upload failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
     } finally {
       setSlotBusy(null);
     }
@@ -121,26 +221,30 @@ function WizardContent() {
   const handleGenerateAiDiagram = async (slotId: string) => {
     if (!project) return;
     setSlotBusy(slotId);
-    setError('');
     try {
       const res = await api.generateSlotAiDiagram(project.id, slotId);
       setProject(res.project);
+      pushToast({ tone: 'success', title: 'Diagram generated at 300 DPI' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI Diagram generation failed');
+      pushToast({
+        tone: 'error',
+        title: 'Diagram generation failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+      });
     } finally {
       setSlotBusy(null);
     }
   };
 
-  const handleSynthesizeAndCompile = async () => {
+  const handleSynthesize = async () => {
     if (!project) return;
     setStep(4);
-    setError('');
+    setValidationError('');
     setSynthStage(1);
 
     const timer = setInterval(() => {
       setSynthStage((s) => (s < 3 ? s + 1 : s));
-    }, 1800);
+    }, 3200);
 
     try {
       const res = await api.synthesizeProject(project.id, {
@@ -150,511 +254,542 @@ function WizardContent() {
       });
       clearInterval(timer);
       setSynthStage(4);
+      if (profile) {
+        window.localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${profile.id}`);
+      }
+      pushToast({
+        tone: 'success',
+        title: 'Your paper is ready',
+        description: 'Opening the PDF studio.',
+      });
       setTimeout(() => {
         router.push(`/workspace/${res.project.id}`);
       }, 650);
     } catch (err) {
       clearInterval(timer);
-      setError(err instanceof Error ? err.message : 'Synthesis failed');
+      setValidationError(err instanceof Error ? err.message : 'Paper generation failed.');
       setStep(3);
     }
   };
 
-  const extraPages = Math.max(0, targetPages - 6);
   const selectedTpl = getTemplateMeta(templateId);
+  const extraPages = Math.max(0, targetPages - 6);
+  const estimatedUnlockTotal = 199 + extraPages * 100;
+
+  const renderSummaryContent = () => (
+    <div className="space-y-4 text-sm">
+      <div>
+        <p className="text-xs text-[var(--text-muted)]">Paper title</p>
+        <p className="mt-0.5 font-medium text-[var(--text)]">
+          {title.trim() || 'Untitled paper'}
+        </p>
+      </div>
+      <div>
+        <p className="text-xs text-[var(--text-muted)]">Template</p>
+        <p className="mt-0.5 font-medium text-[var(--text)]">{selectedTpl.name}</p>
+        <p className="text-xs text-[var(--text-muted)]">
+          {selectedTpl.columns === 2 ? 'Two-column' : 'Single-column'} • {targetPages} pages
+        </p>
+      </div>
+      <div>
+        <p className="text-xs text-[var(--text-muted)]">Inputs attached</p>
+        <ul className="mt-1 space-y-1 text-xs text-[var(--text-muted)]">
+          <li>GitHub URL: {githubUrl.trim() ? 'Added' : 'None'}</li>
+          <li>Source ZIP: {repoZip ? repoZip.name : 'None'}</li>
+          <li>Base PDF: {basePdf ? basePdf.name : 'None'}</li>
+          <li>Key points: {keyPoints.length}</li>
+        </ul>
+      </div>
+      <div className="border-t border-[var(--border)] pt-3">
+        <div className="flex items-baseline justify-between">
+          <span className="text-xs text-[var(--text-muted)]">Preview &amp; outline</span>
+          <span className="font-semibold text-[var(--success)]">Free</span>
+        </div>
+        <div className="mt-1.5 flex items-baseline justify-between">
+          <span className="text-xs text-[var(--text-muted)]">Full export unlock later</span>
+          <span className="tabular-nums font-semibold text-[var(--text)]">
+            ₹{estimatedUnlockTotal}
+          </span>
+        </div>
+        {extraPages > 0 && (
+          <p className="mt-1 text-xs text-[var(--text-muted)]">
+            Includes ₹199 base (6 pages) + {extraPages} extra page(s) at ₹100/page.
+          </p>
+        )}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#111111]">
-      <Navbar theme="light" />
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <Navbar />
 
-      <main className="mx-auto max-w-5xl px-4 py-10 sm:px-8 sm:py-14">
-        {/* WIZARD PROGRESS HEADER */}
-        <div className="mb-8 border-b border-[#E5E4DF] pb-6">
-          <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-            4-Step Paper Creation Wizard
-          </p>
-          <h1 className="mt-1 font-editorial text-4xl">Craft Your Manuscript</h1>
-
-          <div className="mt-6 grid grid-cols-4 gap-2">
-            {[
-              { num: 1, label: '1. Ingestion' },
-              { num: 2, label: '2. Template & Layout' },
-              { num: 3, label: '3. Script & Media' },
-              { num: 4, label: '4. Synthesis & Compile' },
-            ].map((item) => (
-              <div
-                key={item.num}
-                className={`rounded-md border px-3 py-2 font-mono-tech text-[11px] transition ${
-                  step === item.num
-                    ? 'border-[#111111] bg-[#111111] text-[#FAF9F6]'
-                    : step > item.num
-                      ? 'border-[#C8A96A]/50 bg-[#C8A96A]/15 text-[#111111]'
-                      : 'border-[#E5E4DF] bg-white text-[#5A5A5E]'
-                }`}
-              >
-                {item.label}
-              </div>
-            ))}
+      <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="font-display text-3xl font-medium sm:text-4xl">Create a new paper</h1>
+            <p className="mt-1 text-sm text-[var(--text-muted)]">
+              Drafts save automatically on this device.
+            </p>
           </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setSummaryOpen(true)}
+            className="lg:hidden"
+          >
+            <ClipboardList className="h-4 w-4" />
+            <span>Summary</span>
+          </Button>
         </div>
 
-        {error && (
-          <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800">
-            {error}
+        <div className="mb-8">
+          <Stepper
+            currentStep={step}
+            steps={[
+              { number: 1, label: 'Project details' },
+              { number: 2, label: 'Template' },
+              { number: 3, label: 'Outline & figures' },
+              { number: 4, label: 'Generate paper' },
+            ]}
+          />
+        </div>
+
+        {validationError && (
+          <div className="mb-6 rounded-[12px] border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-[var(--danger)]">
+            {validationError}
           </div>
         )}
 
-        {/* STEP 1: INGESTION */}
-        {step === 1 && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-6 rounded-2xl border border-[#E5E4DF] bg-white p-6 shadow-sm sm:p-8"
-          >
-            <div className="grid gap-5 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                  Paper Title *
-                </label>
-                <input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Adaptive Transformer Partitioning for Edge NPUs"
-                  className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#111111]"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                  Authors & Affiliation
-                </label>
-                <input
-                  value={authors}
-                  onChange={(e) => setAuthors(e.target.value)}
-                  placeholder="Student 1, Student 2, Prof. Guide — Dept. of CSE"
-                  className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#111111]"
-                />
-              </div>
-            </div>
+        <div className="grid gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-8">
+            {/* STEP 1 */}
+            {step === 1 && (
+              <Card className="space-y-6 p-6">
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Input
+                    label="Paper title *"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="e.g. Low-Latency Traffic Detection Using YOLOv8"
+                  />
+                  <Input
+                    label="Authors & college / department"
+                    value={authors}
+                    onChange={(e) => setAuthors(e.target.value)}
+                    placeholder="Your name(s), Department, Institution"
+                  />
+                </div>
 
-            <div className="grid gap-5 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 flex items-center gap-1.5 font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                  <GitBranch className="h-3.5 w-3.5" />
-                  <span>Public GitHub Repo URL</span>
-                </label>
-                <input
+                <Input
+                  label="Public GitHub repository URL (optional)"
                   value={githubUrl}
                   onChange={(e) => setGithubUrl(e.target.value)}
-                  placeholder="https://github.com/username/project-repo"
-                  className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#111111]"
+                  placeholder="https://github.com/username/project"
+                  hint="We read source files only and ignore node_modules and binaries."
                 />
-              </div>
 
-              <div>
-                <label className="mb-1.5 flex items-center gap-1.5 font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                  <FileCode2 className="h-3.5 w-3.5" />
-                  <span>Or Upload Source Code (.zip)</span>
-                </label>
-                <input
-                  type="file"
-                  accept=".zip"
-                  onChange={(e) => setRepoZip(e.target.files?.[0] || null)}
-                  className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-2 text-xs text-[#5A5A5E]"
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Dropzone
+                    label="Or upload source code (.zip)"
+                    accept=".zip"
+                    maxSizeMb={50}
+                    file={repoZip}
+                    onFileChange={setRepoZip}
+                  />
+                  <Dropzone
+                    label="Base reference paper (.pdf, optional)"
+                    accept=".pdf"
+                    maxSizeMb={20}
+                    file={basePdf}
+                    onFileChange={setBasePdf}
+                    hint="Used to frame your baseline without copying text."
+                  />
+                </div>
+
+                <Textarea
+                  label="What does your project do? *"
+                  rows={4}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Explain the problem, your approach, datasets or APIs used, and any accuracy or speed results."
                 />
-              </div>
-            </div>
 
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                <FileUp className="h-3.5 w-3.5" />
-                <span>Upload Base Reference Paper (.pdf, optional)</span>
-              </label>
-              <input
-                type="file"
-                accept=".pdf"
-                onChange={(e) => setBasePdf(e.target.files?.[0] || null)}
-                className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-2 text-xs text-[#5A5A5E]"
-              />
-              <p className="mt-1 text-[11px] text-[#5A5A5E]">
-                IEEEfy extracts equations and baseline context from your base PDF while guarding
-                against verbatim overlap.
-              </p>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                Project Technical Description *
-              </label>
-              <textarea
-                rows={4}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe your methodology, dataset/inputs, model or system pipeline, and experimental results..."
-                className="w-full rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3.5 py-2.5 text-sm outline-none focus:border-[#111111]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1.5 block font-mono-tech text-[11px] uppercase tracking-wider text-[#5A5A5E]">
-                Must-Include Key Points
-              </label>
-              <div className="space-y-2">
-                {keyPoints.map((pt, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center justify-between rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-2 text-xs"
-                  >
-                    <span>• {pt}</span>
-                    <button
-                      type="button"
-                      onClick={() => setKeyPoints((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="text-[#5A5A5E] hover:text-red-600"
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-[var(--text)]">
+                    Key points you want included
+                  </label>
+                  {keyPoints.map((pt, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] px-3.5 py-2 text-sm"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                      <span>{pt}</span>
+                      <button
+                        type="button"
+                        onClick={() => setKeyPoints((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove key point"
+                        className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="flex gap-2">
+                    <input
+                      value={newPoint}
+                      onChange={(e) => setNewPoint(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addKeyPoint();
+                        }
+                      }}
+                      placeholder="Add a result, dataset, or algorithm highlight..."
+                      className="min-h-[44px] flex-1 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                    />
+                    <Button type="button" variant="secondary" onClick={addKeyPoint}>
+                      <Plus className="h-4 w-4" />
+                      <span>Add</span>
+                    </Button>
                   </div>
-                ))}
-              </div>
-              <div className="mt-2 flex gap-2">
-                <input
-                  value={newPoint}
-                  onChange={(e) => setNewPoint(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addKeyPoint();
-                    }
-                  }}
-                  placeholder="Add a technical contribution, dataset name, or metric..."
-                  className="flex-1 rounded-md border border-[#E5E4DF] bg-[#FAF9F6] px-3 py-2 text-xs outline-none focus:border-[#111111]"
-                />
-                <button
-                  type="button"
-                  onClick={addKeyPoint}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#111111] px-3 py-2 text-xs font-medium text-[#111111] hover:bg-[#111111] hover:text-white"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Add</span>
-                </button>
-              </div>
-            </div>
+                </div>
 
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!title.trim() || !description.trim()) {
-                    setError('Please enter a Paper Title and Technical Description before continuing.');
-                    return;
-                  }
-                  setError('');
-                  setStep(2);
-                }}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#111111] px-6 py-3 text-sm font-medium text-[#FAF9F6] transition hover:bg-[#27272b]"
-              >
-                <span>Choose Publication Template</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </motion.div>
-        )}
+                <div className="flex justify-end border-t border-[var(--border)] pt-4">
+                  <Button
+                    onClick={() => {
+                      if (!title.trim() || !description.trim()) {
+                        setValidationError(
+                          'Enter both a paper title and a description before continuing.'
+                        );
+                        return;
+                      }
+                      setValidationError('');
+                      setStep(2);
+                    }}
+                  >
+                    <span>Next: Choose template</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </Card>
+            )}
 
-        {/* STEP 2: TEMPLATE & LAYOUT */}
-        {step === 2 && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-6"
-          >
-            <div className="rounded-2xl border border-[#E5E4DF] bg-white p-6">
-              <div className="flex flex-col justify-between gap-4 border-b border-[#E5E4DF] pb-5 sm:flex-row sm:items-center">
+            {/* STEP 2 */}
+            {step === 2 && (
+              <div className="space-y-6">
+                <Card className="p-6">
+                  <div className="flex flex-col justify-between gap-4 border-b border-[var(--border)] pb-5 sm:flex-row sm:items-center">
+                    <div>
+                      <h2 className="text-lg font-semibold">Choose a template</h2>
+                      <p className="text-sm text-[var(--text-muted)]">
+                        Selected: <strong className="text-[var(--text)]">{selectedTpl.name}</strong>
+                      </p>
+                    </div>
+
+                    <div className="w-full sm:w-48">
+                      <Select
+                        label="Target pages"
+                        value={targetPages}
+                        onChange={(e) => setTargetPages(Number(e.target.value))}
+                      >
+                        {[4, 5, 6, 7, 8, 9, 10, 12].map((p) => (
+                          <option key={p} value={p}>
+                            {p} pages {p > 6 ? `(+₹${(p - 6) * 100})` : '(base)'}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                    {PUBLICATION_TEMPLATES.map((tpl) => {
+                      const active = tpl.id === templateId;
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => setTemplateId(tpl.id)}
+                          className={`flex flex-col justify-between rounded-[12px] border p-4 text-left transition ${
+                            active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-medium text-[var(--text-muted)]">
+                                {tpl.publisher} • {tpl.columns === 2 ? '2-column' : '1-column'}
+                              </span>
+                              <h3 className="mt-0.5 text-sm font-semibold text-[var(--text)]">
+                                {tpl.name}
+                              </h3>
+                            </div>
+                            {active && (
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
+                                <Check className="h-3 w-3" />
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
+                            {tpl.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Card>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Button variant="secondary" onClick={() => setStep(1)}>
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Back</span>
+                  </Button>
+                  <Button loading={ingesting} onClick={handleBuildOutline}>
+                    {ingesting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Reading project &amp; building outline...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" />
+                        <span>Create outline (free)</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 3 */}
+            {step === 3 && project && (
+              <div className="space-y-6">
+                <Card className="p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+                    <div>
+                      <h2 className="text-lg font-semibold">Review &amp; customize sections</h2>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Rename, reorder, add, or remove sections before generating the full text.
+                      </p>
+                    </div>
+                    <Button size="sm" variant="secondary" onClick={addSection}>
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add section</span>
+                    </Button>
+                  </div>
+
+                  <div className="mt-4 space-y-2.5">
+                    {(project.outline_script?.sections || []).map((sec, idx, arr) => (
+                      <div
+                        key={`${sec.block_id}-${idx}`}
+                        className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={sec.heading}
+                            onChange={(e) => {
+                              const next = { ...project.outline_script };
+                              const list = [...(next.sections || [])];
+                              list[idx] = { ...list[idx], heading: e.target.value };
+                              next.sections = list;
+                              setProject({ ...project, outline_script: next });
+                            }}
+                            aria-label={`Section ${idx + 1} heading`}
+                            className="min-h-[36px] flex-1 rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)]"
+                          />
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => moveSection(idx, -1)}
+                            aria-label="Move section up"
+                            className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === arr.length - 1}
+                            onClick={() => moveSection(idx, 1)}
+                            aria-label="Move section down"
+                            className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={arr.length <= 2}
+                            onClick={() => removeSection(idx)}
+                            aria-label="Remove section"
+                            className="rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--danger)] disabled:opacity-30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <p className="mt-1 px-2 text-xs text-[var(--text-muted)]">{sec.purpose}</p>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+
+                <Card className="p-6">
+                  <div className="mb-4 flex items-center justify-between">
+                    <div>
+                      <h2 className="text-lg font-semibold">Figures &amp; diagrams</h2>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Upload your own screenshots for free, or generate clean diagrams for ₹49
+                        each.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {(project.media_slots || []).map((slot) => (
+                      <div
+                        key={slot.id}
+                        className="flex flex-col justify-between rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-4"
+                      >
+                        <div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-[var(--text)]">
+                              {slot.title}
+                            </span>
+                            <Badge tone={slot.source === 'pending' ? 'neutral' : 'success'}>
+                              {slot.source === 'pending'
+                                ? 'Optional'
+                                : slot.source === 'user_upload'
+                                  ? 'Uploaded'
+                                  : 'AI diagram'}
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-xs text-[var(--text-muted)]">{slot.caption}</p>
+
+                          {slot.file_path && (
+                            <div className="mt-3 overflow-hidden rounded-[8px] border border-[var(--border)] bg-white p-2">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={`${api.mediaUrl(project.id, slot.filename)}?t=${Date.now()}`}
+                                alt={slot.title}
+                                className="max-h-36 w-full object-contain"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] hover:border-[var(--border-strong)]">
+                            <ImagePlus className="h-3.5 w-3.5" />
+                            <span>Upload image</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleUploadSlotFile(slot.id, f);
+                              }}
+                            />
+                          </label>
+
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={slotBusy === slot.id}
+                            onClick={() => setAiPaySlotId(slot.id)}
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+                            <span>Generate diagram — ₹49</span>
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Button variant="secondary" onClick={() => setStep(2)}>
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>Change template</span>
+                  </Button>
+                  <Button onClick={handleSynthesize}>
+                    <Sparkles className="h-4 w-4" />
+                    <span>Generate paper</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 4: REAL PROGRESS EXPERIENCE */}
+            {step === 4 && (
+              <Card className="space-y-6 p-6 sm:p-8">
                 <div>
-                  <h2 className="font-editorial text-2xl">Select from 10 Publication Templates</h2>
-                  <p className="text-xs text-[#5A5A5E]">
-                    Selected: <strong>{selectedTpl.name}</strong> ({selectedTpl.columns}-Column)
+                  <h2 className="text-xl font-semibold">Generating your paper</h2>
+                  <p className="mt-1 text-sm text-[var(--text-muted)]">
+                    This usually takes 30–50 seconds. You can safely check the Dashboard if you
+                    step away—your paper will appear there once compiled.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3 rounded-lg border border-[#E5E4DF] bg-[#FAF9F6] px-4 py-2.5">
-                  <Layers className="h-4 w-4 text-[#C8A96A]" />
-                  <div className="text-xs">
-                    <span className="font-medium">Target Pages:</span>
-                    <span className="ml-2 font-mono-tech text-[#5A5A5E]">
-                      {extraPages > 0 ? `+₹${extraPages * 100} extra` : 'Included in ₹199'}
-                    </span>
-                  </div>
-                  <select
-                    value={targetPages}
-                    onChange={(e) => setTargetPages(Number(e.target.value))}
-                    className="rounded border border-[#E5E4DF] bg-white px-2 py-1 font-mono-tech text-xs outline-none"
-                  >
-                    {[4, 5, 6, 7, 8, 9, 10, 12].map((p) => (
-                      <option key={p} value={p}>
-                        {p} Pages
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
+                <Progress
+                  value={synthStage === 1 ? 25 : synthStage === 2 ? 50 : synthStage === 3 ? 80 : 100}
+                  label="Overall progress"
+                />
 
-              <div className="mt-5 grid gap-3.5 sm:grid-cols-2">
-                {PUBLICATION_TEMPLATES.map((tpl) => {
-                  const active = templateId === tpl.id;
-                  return (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => setTemplateId(tpl.id)}
-                      className={`flex flex-col justify-between rounded-xl border p-4 text-left transition ${
-                        active
-                          ? 'border-[#111111] bg-[#FAF9F6] ring-1 ring-[#111111]'
-                          : 'border-[#E5E4DF] bg-white hover:border-[#C8A96A]'
-                      }`}
-                    >
-                      <div className="flex w-full items-start justify-between gap-2">
-                        <div>
-                          <span className="font-mono-tech text-[10px] uppercase tracking-widest text-[#5A5A5E]">
-                            {tpl.publisher} • {tpl.columns}-Column
-                          </span>
-                          <h3 className="mt-1 font-editorial text-xl text-[#111111]">{tpl.name}</h3>
-                        </div>
-                        {active && (
-                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#111111] text-[#C8A96A]">
-                            <Check className="h-3 w-3" />
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-2 text-xs text-[#5A5A5E]">{tpl.description}</p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#E5E4DF] bg-white px-4 py-2.5 text-xs font-medium text-[#111111]"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Back to Ingestion</span>
-              </button>
-              <button
-                type="button"
-                disabled={ingesting}
-                onClick={handleIngestAndBuildOutline}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#111111] px-6 py-3 text-sm font-medium text-[#FAF9F6] transition hover:bg-[#27272b] disabled:opacity-60"
-              >
-                {ingesting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin text-[#C8A96A]" />
-                    <span>Parsing Repo & Generating Script...</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-4 w-4 text-[#C8A96A]" />
-                    <span>Generate Script & Figure Slots (Free)</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </motion.div>
-        )}
-
-        {/* STEP 3: SCRIPT & MEDIA SLOTTER */}
-        {step === 3 && project && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-6"
-          >
-            <div className="rounded-2xl border border-[#E5E4DF] bg-white p-6">
-              <div className="border-b border-[#E5E4DF] pb-4">
-                <p className="font-mono-tech text-[10px] uppercase tracking-widest text-[#C8A96A]">
-                  AI-Structured Manuscript Script
-                </p>
-                <h2 className="mt-1 font-editorial text-3xl">{project.title}</h2>
-                <p className="mt-2 text-xs leading-relaxed text-[#5A5A5E]">
-                  {project.outline_script?.abstract_angle}
-                </p>
-              </div>
-
-              <div className="mt-5 space-y-3">
-                {(project.outline_script?.sections || []).map((sec, idx) => (
-                  <div
-                    key={sec.block_id || idx}
-                    className="rounded-lg border border-[#E5E4DF] bg-[#FAF9F6] p-4"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <input
-                        value={sec.heading}
-                        onChange={(e) => {
-                          const next = { ...project.outline_script };
-                          const list = [...(next.sections || [])];
-                          list[idx] = { ...list[idx], heading: e.target.value };
-                          next.sections = list;
-                          setProject({ ...project, outline_script: next });
-                        }}
-                        className="w-full bg-transparent font-medium text-[#111111] outline-none"
-                      />
-                      <span className="shrink-0 font-mono-tech text-[10px] text-[#5A5A5E]">
-                        ~{sec.target_words} words
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-[#5A5A5E]">{sec.purpose}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* MEDIA SLOTTER */}
-            <div className="rounded-2xl border border-[#E5E4DF] bg-white p-6">
-              <div className="mb-4">
-                <h3 className="font-editorial text-2xl">Figure & Diagram Slots</h3>
-                <p className="text-xs text-[#5A5A5E]">
-                  Upload your own screenshots/charts for free, or auto-generate crisp 300-DPI
-                  vector-grade diagrams with AI (₹49/diagram).
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                {(project.media_slots || []).map((slot) => (
-                  <div
-                    key={slot.id}
-                    className="flex flex-col justify-between rounded-xl border border-[#E5E4DF] bg-[#FAF9F6] p-4"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#C8A96A]">
-                          {slot.id.toUpperCase()}
-                        </span>
-                        <span className="rounded bg-white px-2 py-0.5 font-mono-tech text-[10px] text-[#5A5A5E]">
-                          {slot.source === 'pending'
-                            ? 'Optional Slot'
-                            : slot.source === 'user_upload'
-                              ? 'Uploaded (Free)'
-                              : 'AI Generated (300 DPI)'}
-                        </span>
-                      </div>
-                      <h4 className="mt-2 font-medium text-[#111111]">{slot.title}</h4>
-                      <p className="mt-1 text-xs text-[#5A5A5E]">{slot.caption}</p>
-
-                      {slot.file_path && (
-                        <div className="mt-3 overflow-hidden rounded-lg border border-[#E5E4DF] bg-white p-2">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={`${api.mediaUrl(project.id, slot.filename)}?t=${Date.now()}`}
-                            alt={slot.title}
-                            className="max-h-40 w-full object-contain"
-                          />
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E5E4DF] bg-white px-3 py-1.5 text-xs font-medium text-[#111111] hover:border-[#111111]">
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        <span>Upload Image (Free)</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) handleUploadSlotFile(slot.id, f);
-                          }}
-                        />
-                      </label>
-
-                      <button
-                        type="button"
-                        disabled={slotBusy === slot.id}
-                        onClick={() => setAiPaySlotId(slot.id)}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-[#111111] px-3 py-1.5 text-xs font-medium text-[#C8A96A] transition hover:bg-[#26262a] disabled:opacity-60"
+                <div className="space-y-2.5">
+                  {[
+                    { idx: 1, label: 'Reading your repository and reference context' },
+                    { idx: 2, label: 'Planning section structure and equations' },
+                    { idx: 3, label: `Writing ${targetPages}-page draft in ${selectedTpl.short_name}` },
+                    { idx: 4, label: 'Typesetting PDF, Word, and LaTeX files' },
+                  ].map((st) => {
+                    const done = synthStage > st.idx;
+                    const active = synthStage === st.idx;
+                    return (
+                      <div
+                        key={st.idx}
+                        className={`flex items-center gap-3 rounded-[10px] border px-4 py-3 text-sm ${
+                          done
+                            ? 'border-emerald-600/25 bg-emerald-600/10 text-[var(--text)]'
+                            : active
+                              ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--text)]'
+                              : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-muted)]'
+                        }`}
                       >
-                        {slotBusy === slot.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        {done ? (
+                          <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                        ) : active ? (
+                          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
                         ) : (
-                          <Sparkles className="h-3.5 w-3.5" />
+                          <span className="h-4 w-4 shrink-0 rounded-full border border-[var(--border-strong)]" />
                         )}
-                        <span>Generate with AI (₹49)</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
+                        <span>{st.label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Card>
+            )}
+          </div>
 
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#E5E4DF] bg-white px-4 py-2.5 text-xs font-medium text-[#111111]"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>Change Template</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSynthesizeAndCompile}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#111111] px-6 py-3 text-sm font-medium text-[#FAF9F6] transition hover:bg-[#27272b]"
-              >
-                <Sparkles className="h-4 w-4 text-[#C8A96A]" />
-                <span>Synthesize & Compile Paper</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </motion.div>
-        )}
-
-        {/* STEP 4: SYNTHESIS & COMPILE PROGRESS */}
-        {step === 4 && (
-          <motion.div
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mx-auto max-w-xl rounded-2xl border border-[#111111] bg-[#0A0A0C] p-8 text-[#F4F4F0]"
-          >
-            <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#C8A96A]">
-              Live Compilation Pipeline
-            </p>
-            <h2 className="mt-2 font-editorial text-3xl">Synthesizing & Typesetting...</h2>
-
-            <div className="mt-6 space-y-3">
-              {[
-                { idx: 1, label: 'Parsing GitHub repository & architectural symbols' },
-                { idx: 2, label: 'Extracting base-paper context & mathematical formulation' },
-                { idx: 3, label: `Drafting ${targetPages}-page sections via gpt-4o-mini` },
-                { idx: 4, label: `Compiling ${selectedTpl.short_name} LaTeX, PDF & DOCX` },
-              ].map((st) => {
-                const done = synthStage > st.idx;
-                const active = synthStage === st.idx;
-                return (
-                  <div
-                    key={st.idx}
-                    className={`flex items-center gap-3 rounded-lg border px-4 py-3 text-xs transition ${
-                      done
-                        ? 'border-[#C8A96A]/40 bg-[#C8A96A]/10 text-[#F4F4F0]'
-                        : active
-                          ? 'border-white/30 bg-[#121216] text-[#F4F4F0]'
-                          : 'border-white/10 bg-[#0A0A0C] text-[#F4F4F0]/45'
-                    }`}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[#C8A96A]" />
-                    ) : active ? (
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#C8A96A]" />
-                    ) : (
-                      <span className="h-4 w-4 shrink-0 rounded-full border border-white/20" />
-                    )}
-                    <span>{st.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </motion.div>
-        )}
+          {/* Desktop summary sidebar */}
+          <aside className="hidden lg:col-span-4 lg:block">
+            <Card className="sticky top-24 p-6">
+              <h2 className="text-sm font-semibold text-[var(--text)]">Paper summary</h2>
+              <div className="mt-4">{renderSummaryContent()}</div>
+            </Card>
+          </aside>
+        </div>
       </main>
+
+      <Sheet
+        open={summaryOpen}
+        onClose={() => setSummaryOpen(false)}
+        title="Paper summary"
+        side="bottom"
+      >
+        {renderSummaryContent()}
+      </Sheet>
 
       {aiPaySlotId && project && (
         <RazorpayModal
@@ -662,8 +797,14 @@ function WizardContent() {
           onClose={() => setAiPaySlotId(null)}
           projectId={project.id}
           itemType="ai_diagram"
-          title="AI Technical Diagram (300 DPI)"
-          description={`Auto-generate crisp publication diagram for ${aiPaySlotId.toUpperCase()} via gpt-4o-mini + Matplotlib.`}
+          title="Generate AI technical diagram"
+          description={`Creates a clean 300-DPI diagram for "${
+            project.media_slots.find((s) => s.id === aiPaySlotId)?.title || 'your figure'
+          }".`}
+          unlocks={[
+            'High-resolution 300-DPI PNG embedded in PDF & Word',
+            'Included inside your LaTeX source ZIP',
+          ]}
           amountInr={49}
           onSuccess={() => {
             const target = aiPaySlotId;
@@ -678,9 +819,10 @@ function WizardContent() {
 
 export default function NewPaperWizardPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-[#FAF9F6]" />}>
-      <WizardContent />
-    </Suspense>
+    <RequireAuth>
+      <Suspense fallback={<div className="min-h-screen bg-[var(--bg)]" />}>
+        <WizardContent />
+      </Suspense>
+    </RequireAuth>
   );
 }
-
