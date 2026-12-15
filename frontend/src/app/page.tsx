@@ -17,7 +17,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { PdfThumbnail } from '@/components/PdfThumbnail';
-import { Badge, Button, Card, Dialog } from '@/components/ui';
+import { Badge, Button, Card, Dialog, buttonClasses } from '@/components/ui';
 import { api } from '@/lib/api';
 import { PUBLICATION_TEMPLATES } from '@/lib/templates';
 import { PublicationTemplate } from '@/lib/types';
@@ -70,17 +70,13 @@ export default function LandingPage() {
               paragraph right on the PDF, and practice your Viva defense.
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Link href={startHref}>
-                <Button size="lg">
-                  <span>Create your paper — free preview</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
+              <Link href={startHref} className={buttonClasses({ size: 'lg' })}>
+                <span>Create your paper — free preview</span>
+                <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link href="/sample">
-                <Button variant="secondary" size="lg">
-                  <FileText className="h-4 w-4" />
-                  <span>See a sample paper</span>
-                </Button>
+              <Link href="/sample" className={buttonClasses({ variant: 'secondary', size: 'lg' })}>
+                <FileText className="h-4 w-4" />
+                <span>See a sample paper</span>
               </Link>
             </div>
           </div>
@@ -297,8 +293,8 @@ export default function LandingPage() {
                 No monthly subscription. Preview your outline and Page 1 free before paying.
               </p>
             </div>
-            <Link href="/pricing">
-              <Button variant="secondary">See full pricing &amp; bundles</Button>
+            <Link href="/pricing" className={buttonClasses({ variant: 'secondary' })}>
+              See full pricing &amp; bundles
             </Link>
           </div>
 
@@ -349,10 +345,14 @@ export default function LandingPage() {
                     ))}
                   </ul>
                 </div>
-                <Link href={startHref} className="mt-6 block">
-                  <Button variant={tier.featured ? 'primary' : 'secondary'} className="w-full">
-                    Start free preview
-                  </Button>
+                <Link
+                  href={startHref}
+                  className={buttonClasses({
+                    variant: tier.featured ? 'primary' : 'secondary',
+                    className: 'mt-6 w-full',
+                  })}
+                >
+                  Start free preview
                 </Link>
               </Card>
             ))}
@@ -402,8 +402,11 @@ export default function LandingPage() {
               principals.
             </p>
           </div>
-          <Link href="/institution" className="shrink-0">
-            <Button variant="secondary">For colleges &amp; HODs →</Button>
+          <Link
+            href="/institution"
+            className={buttonClasses({ variant: 'secondary', className: 'shrink-0' })}
+          >
+            For colleges &amp; HODs →
           </Link>
         </Card>
       </section>
@@ -428,11 +431,10 @@ export default function LandingPage() {
                 href={api.templateSamplePdfUrl(previewTpl.id)}
                 target="_blank"
                 rel="noreferrer"
+                className={buttonClasses({ variant: 'secondary' })}
               >
-                <Button variant="secondary">
-                  <Download className="h-4 w-4" />
-                  <span>Download sample PDF</span>
-                </Button>
+                <Download className="h-4 w-4" />
+                <span>Download sample PDF</span>
               </a>
               <Link
                 href={
@@ -440,8 +442,9 @@ export default function LandingPage() {
                     ? `/new?template=${previewTpl.id}`
                     : `/auth?next=${encodeURIComponent(`/new?template=${previewTpl.id}`)}`
                 }
+                className={buttonClasses({ variant: 'primary' })}
               >
-                <Button>Use this template</Button>
+                Use this template
               </Link>
             </div>
           </div>

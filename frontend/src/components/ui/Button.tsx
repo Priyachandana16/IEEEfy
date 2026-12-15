@@ -22,6 +22,18 @@ const SIZE_CLASSES: Record<Size, string> = {
   lg: 'min-h-[44px] px-5 py-2.5 text-base sm:text-sm rounded-[10px]',
 };
 
+export function buttonClasses({
+  variant = 'primary',
+  size = 'md',
+  className = '',
+}: {
+  variant?: Variant;
+  size?: Size;
+  className?: string;
+} = {}) {
+  return `inline-flex items-center justify-center gap-2 font-medium transition duration-150 ease-out disabled:pointer-events-none disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`;
+}
+
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
@@ -40,7 +52,7 @@ export function Button({
   return (
     <button
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center gap-2 font-medium transition duration-150 ease-out disabled:pointer-events-none disabled:opacity-50 ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={buttonClasses({ variant, size, className })}
       {...props}
     >
       {children}

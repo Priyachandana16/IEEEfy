@@ -6,7 +6,7 @@ import { Users } from 'lucide-react';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { PaymentItemType, RazorpayModal } from '@/components/RazorpayModal';
-import { Badge, Button, Card, useToast } from '@/components/ui';
+import { Badge, Button, Card, buttonClasses, useToast } from '@/components/ui';
 
 const PRICING_ROWS: Array<{
   tier: string;
@@ -164,8 +164,11 @@ export default function PricingPage() {
               <p className="mt-1 text-xs text-[var(--text-muted)]">
                 Includes full 6-page paper in any template
               </p>
-              <Link href="/auth?next=/new" className="mt-5 block">
-                <Button className="w-full">Start free preview →</Button>
+              <Link
+                href="/auth?next=/new"
+                className={buttonClasses({ variant: 'primary', className: 'mt-5 w-full' })}
+              >
+                Start free preview →
               </Link>
             </div>
           </div>
@@ -211,8 +214,8 @@ export default function PricingPage() {
                           Buy {row.priceLabel.split(' ')[0]}
                         </Button>
                       ) : (
-                        <Link href="/auth?next=/new">
-                          <Button size="sm">Try free</Button>
+                        <Link href="/auth?next=/new" className={buttonClasses({ size: 'sm' })}>
+                          Try free
                         </Link>
                       )}
                     </td>

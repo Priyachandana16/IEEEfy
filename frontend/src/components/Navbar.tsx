@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { BookOpen, LogOut, Menu, Moon, Plus, Sun } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { useTheme } from '@/components/ThemeProvider';
-import { Button, IconButton, Sheet } from '@/components/ui';
+import { Button, IconButton, Sheet, buttonClasses } from '@/components/ui';
 
 export function Navbar() {
   const pathname = usePathname();
@@ -96,11 +96,12 @@ export function Navbar() {
               </Link>
             )}
 
-            <Link href={profile ? '/new' : '/auth?next=/new'}>
-              <Button size="md">
-                <Plus className="h-4 w-4" strokeWidth={1.75} />
-                <span>Create paper</span>
-              </Button>
+            <Link
+              href={profile ? '/new' : '/auth?next=/new'}
+              className={buttonClasses({ variant: 'primary', size: 'md' })}
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.75} />
+              <span>Create paper</span>
             </Link>
           </div>
 
@@ -150,11 +151,13 @@ export function Navbar() {
                 </p>
                 <p className="truncate text-xs text-[var(--text-muted)]">{profile.email}</p>
               </div>
-              <Link href="/new" onClick={() => setMobileOpen(false)} className="block">
-                <Button className="w-full">
-                  <Plus className="h-4 w-4" strokeWidth={1.75} />
-                  <span>Create paper</span>
-                </Button>
+              <Link
+                href="/new"
+                onClick={() => setMobileOpen(false)}
+                className={buttonClasses({ variant: 'primary', size: 'md', className: 'w-full' })}
+              >
+                <Plus className="h-4 w-4" strokeWidth={1.75} />
+                <span>Create paper</span>
               </Link>
               <Button variant="secondary" className="w-full" onClick={handleSignOut}>
                 <LogOut className="h-4 w-4" strokeWidth={1.75} />
@@ -163,13 +166,19 @@ export function Navbar() {
             </div>
           ) : (
             <div className="space-y-2.5">
-              <Link href="/auth?next=/new" onClick={() => setMobileOpen(false)} className="block">
-                <Button className="w-full">Create your paper — free preview</Button>
+              <Link
+                href="/auth?next=/new"
+                onClick={() => setMobileOpen(false)}
+                className={buttonClasses({ variant: 'primary', size: 'md', className: 'w-full' })}
+              >
+                Create your paper — free preview
               </Link>
-              <Link href="/auth" onClick={() => setMobileOpen(false)} className="block">
-                <Button variant="secondary" className="w-full">
-                  Sign in
-                </Button>
+              <Link
+                href="/auth"
+                onClick={() => setMobileOpen(false)}
+                className={buttonClasses({ variant: 'secondary', size: 'md', className: 'w-full' })}
+              >
+                Sign in
               </Link>
             </div>
           )}

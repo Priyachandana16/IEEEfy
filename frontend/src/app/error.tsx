@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Button } from '@/components/ui';
+import { Button, buttonClasses } from '@/components/ui';
 
 export default function GlobalError({
   error,
@@ -20,8 +20,8 @@ export default function GlobalError({
       </p>
       <div className="mt-6 flex gap-3">
         <Button onClick={reset}>Try again</Button>
-        <Link href="/">
-          <Button variant="secondary">Go home</Button>
+        <Link href="/" className={buttonClasses({ variant: 'secondary' })}>
+          Go home
         </Link>
       </div>
     </div>

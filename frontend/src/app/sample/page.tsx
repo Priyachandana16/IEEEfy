@@ -6,7 +6,7 @@ import { ArrowRight, Download, FileText } from 'lucide-react';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { PdfThumbnail } from '@/components/PdfThumbnail';
-import { Badge, Button, Card, Dialog } from '@/components/ui';
+import { Badge, Button, Card, Dialog, buttonClasses } from '@/components/ui';
 import { api } from '@/lib/api';
 import { PUBLICATION_TEMPLATES } from '@/lib/templates';
 import { PublicationTemplate } from '@/lib/types';
@@ -58,17 +58,14 @@ export default function SamplePapersPage() {
                 href={api.exportUrl('demo-ieee-transformer', 'pdf')}
                 target="_blank"
                 rel="noreferrer"
+                className={buttonClasses({ variant: 'primary' })}
               >
-                <Button>
-                  <Download className="h-4 w-4" />
-                  <span>Download sample PDF</span>
-                </Button>
+                <Download className="h-4 w-4" />
+                <span>Download sample PDF</span>
               </a>
-              <Link href="/auth?next=/new">
-                <Button variant="secondary">
-                  <span>Create your own paper</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Button>
+              <Link href="/auth?next=/new" className={buttonClasses({ variant: 'secondary' })}>
+                <span>Create your own paper</span>
+                <ArrowRight className="h-4 w-4" />
               </Link>
             </div>
           </div>
@@ -146,14 +143,16 @@ export default function SamplePapersPage() {
                 href={api.templateSamplePdfUrl(previewTpl.id)}
                 target="_blank"
                 rel="noreferrer"
+                className={buttonClasses({ variant: 'secondary' })}
               >
-                <Button variant="secondary">
-                  <Download className="h-4 w-4" />
-                  <span>Open sample PDF</span>
-                </Button>
+                <Download className="h-4 w-4" />
+                <span>Open sample PDF</span>
               </a>
-              <Link href={`/auth?next=${encodeURIComponent(`/new?template=${previewTpl.id}`)}`}>
-                <Button>Use this template</Button>
+              <Link
+                href={`/auth?next=${encodeURIComponent(`/new?template=${previewTpl.id}`)}`}
+                className={buttonClasses({ variant: 'primary' })}
+              >
+                Use this template
               </Link>
             </div>
           </div>

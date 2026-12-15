@@ -1,7 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { Navbar } from '@/components/Navbar';
-import { Button } from '@/components/ui';
+import { buttonClasses } from '@/components/ui';
 
 export default function NotFoundPage() {
   return (
@@ -14,11 +14,11 @@ export default function NotFoundPage() {
           The page you are looking for does not exist or may have been moved.
         </p>
         <div className="mt-6 flex gap-3">
-          <Link href="/">
-            <Button>Go home</Button>
+          <Link href="/" className={buttonClasses({ variant: 'primary' })}>
+            Go home
           </Link>
-          <Link href="/dashboard">
-            <Button variant="secondary">Open dashboard</Button>
+          <Link href="/dashboard" className={buttonClasses({ variant: 'secondary' })}>
+            Open dashboard
           </Link>
         </div>
       </main>
