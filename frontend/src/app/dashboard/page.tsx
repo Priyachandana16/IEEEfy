@@ -24,13 +24,17 @@ import {
   Select,
   Skeleton,
   Tabs,
+  buttonClasses,
   useToast,
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { getTemplateMeta } from '@/lib/templates';
 import { Project, TransactionRecord } from '@/lib/types';
 
-const STATUS_BADGE: Record<string, { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' }> = {
+const STATUS_BADGE: Record<
+  string,
+  { label: string; tone: 'neutral' | 'accent' | 'success' | 'warning' }
+> = {
   draft: { label: 'Draft', tone: 'neutral' },
   outlined: { label: 'Outline ready', tone: 'warning' },
   drafting: { label: 'Drafting', tone: 'accent' },
@@ -38,6 +42,69 @@ const STATUS_BADGE: Record<string, { label: string; tone: 'neutral' | 'accent' |
   plagiarism_cleared: { label: 'Originality checked', tone: 'success' },
   published: { label: 'Ready', tone: 'success' },
 };
+
+function downloadInvoiceFile(
+  tx: TransactionRecord,
+  paperTitle: string,
+  customerName: string,
+  customerEmail: string
+) {
+  const baseAmt = Number((tx.amount_inr / 1.18).toFixed(2));
+  const gstAmt = Number((tx.amount_inr - baseAmt).toFixed(2));
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Invoice ${tx.razorpay_order_id}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; color: #111; max-width: 680px; margin: 40px auto; padding: 24px; }
+  .header { display: flex; justify-content: space-between; border-bottom: 1px solid #e4e4e7; padding-bottom: 16px; }
+  h1 { margin: 0; font-size: 20px; }
+  .meta { font-size: 13px; color: #52525b; line-height: 1.6; }
+  table { width: 100%; border-collapse: collapse; margin-top: 24px; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e4e4e7; }
+  th { color: #52525b; font-weight: 600; font-size: 12px; }
+  .right { text-align: right; }
+  .total { font-weight: 700; font-size: 16px; }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>IEEEfy Tax Invoice</h1>
+      <p class="meta">Order: ${tx.razorpay_order_id}<br/>Payment: ${tx.razorpay_payment_id || 'Pending'}</p>
+    </div>
+    <div class="meta right">
+      Date: ${new Date(tx.created_at).toLocaleDateString('en-IN')}<br/>
+      Status: ${tx.status.toUpperCase()}
+    </div>
+  </div>
+  <p class="meta" style="margin-top:16px">
+    <strong>Billed to:</strong> ${customerName || 'Scholar'} (${customerEmail})<br/>
+    <strong>Paper:</strong> ${paperTitle}
+  </p>
+  <table>
+    <thead>
+      <tr><th>Item</th><th class="right">Amount (INR)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>${tx.item_type.replace(/_/g, ' ')} — ${paperTitle}</td><td class="right">₹${baseAmt.toFixed(2)}</td></tr>
+      <tr><td>GST (18% included)</td><td class="right">₹${gstAmt.toFixed(2)}</td></tr>
+      <tr class="total"><td>Total Paid</td><td class="right">₹${tx.amount_inr}.00</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>`;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `IEEEfy_Invoice_${tx.razorpay_order_id}.html`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 function DashboardContent() {
   const { profile } = useAuth();
@@ -77,6 +144,14 @@ function DashboardContent() {
     loadData();
   }, [loadData]);
 
+  const projectTitleById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of projects) {
+      map[p.id] = p.title;
+    }
+    return map;
+  }, [projects]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = q
@@ -97,7 +172,11 @@ function DashboardContent() {
     try {
       const res = await api.duplicateProject(p.id, profile?.id);
       setProjects((prev) => [res.project, ...prev]);
-      pushToast({ tone: 'success', title: 'Paper duplicated' });
+      pushToast({
+        tone: 'success',
+        title: 'Paper duplicated',
+        description: res.project.title,
+      });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -140,11 +219,9 @@ function DashboardContent() {
               {profile?.institution_name || 'Personal workspace'}
             </p>
           </div>
-          <Link href="/new">
-            <Button>
-              <Plus className="h-4 w-4" />
-              <span>Create new paper</span>
-            </Button>
+          <Link href="/new" className={buttonClasses({ variant: 'primary' })}>
+            <Plus className="h-4 w-4" />
+            <span>Create new paper</span>
           </Link>
         </div>
 
@@ -207,8 +284,8 @@ function DashboardContent() {
                     : 'Upload your project ZIP or GitHub link to draft a formatted IEEE, Springer, or Elsevier paper.'
                 }
                 action={
-                  <Link href="/new">
-                    <Button>Create your first paper</Button>
+                  <Link href="/new" className={buttonClasses({ variant: 'primary' })}>
+                    Create your first paper
                   </Link>
                 }
               />
@@ -218,6 +295,7 @@ function DashboardContent() {
                   const tpl = getTemplateMeta(proj.template_id);
                   const badge = STATUS_BADGE[proj.status] || STATUS_BADGE.draft;
                   const isSample = proj.id === 'demo-ieee-transformer';
+                  const isCopy = proj.title.endsWith('(Copy)');
 
                   return (
                     <Card key={proj.id} className="flex flex-col justify-between overflow-hidden p-4">
@@ -236,10 +314,11 @@ function DashboardContent() {
                             {proj.is_paid ? 'Unlocked' : 'Free preview'}
                           </Badge>
                           {isSample && <Badge tone="accent">Sample</Badge>}
+                          {isCopy && <Badge tone="warning">Copy</Badge>}
                         </div>
 
-                        <Link href={`/workspace/${proj.id}`}>
-                          <h2 className="mt-2.5 line-clamp-2 text-base font-semibold text-[var(--text)] hover:text-[var(--accent)]">
+                        <Link href={`/workspace/${proj.id}`} className="mt-2.5 block">
+                          <h2 className="text-base font-semibold leading-snug text-[var(--text)] hover:text-[var(--accent)]">
                             {proj.title}
                           </h2>
                         </Link>
@@ -252,8 +331,11 @@ function DashboardContent() {
                       </div>
 
                       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
-                        <Link href={`/workspace/${proj.id}`}>
-                          <Button size="sm">Open studio</Button>
+                        <Link
+                          href={`/workspace/${proj.id}`}
+                          className={buttonClasses({ variant: 'primary', size: 'sm' })}
+                        >
+                          Open studio
                         </Link>
 
                         <div className="flex items-center gap-1">
@@ -318,34 +400,60 @@ function DashboardContent() {
                     <thead className="border-b border-[var(--border)] bg-[var(--surface-subtle)] text-xs text-[var(--text-muted)]">
                       <tr>
                         <th className="px-4 py-3 font-medium">Date</th>
+                        <th className="px-4 py-3 font-medium">Paper</th>
                         <th className="px-4 py-3 font-medium">Item</th>
                         <th className="px-4 py-3 font-medium">Order ID</th>
                         <th className="px-4 py-3 font-medium">Status</th>
                         <th className="px-4 py-3 text-right font-medium">Amount</th>
+                        <th className="px-4 py-3 text-right font-medium">Invoice</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
-                      {transactions.map((tx) => (
-                        <tr key={tx.id}>
-                          <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
-                            {new Date(tx.created_at).toLocaleDateString('en-IN')}
-                          </td>
-                          <td className="px-4 py-3 font-medium capitalize">
-                            {tx.item_type.replace('_', ' ')}
-                          </td>
-                          <td className="font-code px-4 py-3 text-xs text-[var(--text-muted)]">
-                            {tx.razorpay_order_id}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge tone={tx.status === 'paid' ? 'success' : 'neutral'}>
-                              {tx.status}
-                            </Badge>
-                          </td>
-                          <td className="tabular-nums px-4 py-3 text-right font-semibold">
-                            ₹{tx.amount_inr}
-                          </td>
-                        </tr>
-                      ))}
+                      {transactions.map((tx) => {
+                        const paperName =
+                          (tx.project_id && projectTitleById[tx.project_id]) || 'General credit';
+                        return (
+                          <tr key={tx.id}>
+                            <td className="px-4 py-3 text-xs text-[var(--text-muted)]">
+                              {new Date(tx.created_at).toLocaleDateString('en-IN')}
+                            </td>
+                            <td className="max-w-[200px] truncate px-4 py-3 text-xs font-medium text-[var(--text)]">
+                              {paperName}
+                            </td>
+                            <td className="px-4 py-3 font-medium capitalize">
+                              {tx.item_type.replace(/_/g, ' ')}
+                            </td>
+                            <td className="font-code px-4 py-3 text-xs text-[var(--text-muted)]">
+                              {tx.razorpay_order_id}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Badge tone={tx.status === 'paid' ? 'success' : 'neutral'}>
+                                {tx.status}
+                              </Badge>
+                            </td>
+                            <td className="tabular-nums px-4 py-3 text-right font-semibold">
+                              ₹{tx.amount_inr}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() =>
+                                  downloadInvoiceFile(
+                                    tx,
+                                    paperName,
+                                    profile?.full_name || '',
+                                    profile?.email || ''
+                                  )
+                                }
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Invoice</span>
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -363,7 +471,8 @@ function DashboardContent() {
       >
         <div className="space-y-4">
           <p className="text-sm text-[var(--text-muted)]">
-            Are you sure you want to delete <strong className="text-[var(--text)]">{deleteTarget?.title}</strong>?
+            Are you sure you want to delete{' '}
+            <strong className="text-[var(--text)]">{deleteTarget?.title}</strong>?
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
