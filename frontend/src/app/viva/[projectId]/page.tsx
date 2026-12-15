@@ -33,9 +33,10 @@ import {
   Skeleton,
   Tabs,
   Textarea,
+  buttonClasses,
   useToast,
 } from '@/components/ui';
-import { api } from '@/lib/api';
+import { PaymentRequiredError, api } from '@/lib/api';
 import { Project, VivaQuestion } from '@/lib/types';
 
 function VivaContent({ projectId }: { projectId: string }) {
@@ -43,6 +44,7 @@ function VivaContent({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [vivaStage, setVivaStage] = useState(0);
   const [error, setError] = useState('');
 
   const [tab, setTab] = useState('cheatsheet');
@@ -90,22 +92,65 @@ function VivaContent({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   useEffect(() => {
+    if (project?.title) {
+      document.title = `${project.title} · Viva Prep · IEEEfy`;
+    } else {
+      document.title = 'Viva Prep · IEEEfy';
+    }
+  }, [project?.title]);
+
+  useEffect(() => {
     if (!timerRunning || secondsLeft <= 0) return;
     const id = setInterval(() => setSecondsLeft((s) => Math.max(0, s - 1)), 1000);
     return () => clearInterval(id);
   }, [timerRunning, secondsLeft]);
 
+  const openVivaPayModal = (tier: 'solo' | 'team') => {
+    if (tier === 'team') {
+      setPayModal({
+        itemType: 'viva_team',
+        tier: 'team',
+        title: 'Upgrade to Team Viva room',
+        description: 'Role-tagged defense questions for 4 teammates and shareable practice room.',
+        unlocks: ['Questions tagged for 4 teammates', 'Shareable team link', 'Timed mock viva'],
+        amount: 499,
+      });
+    } else {
+      setPayModal({
+        itemType: 'viva_solo',
+        tier: 'solo',
+        title: 'Viva prep (individual)',
+        description: '30 examiner questions, cheat-sheet, flashcards, and timed mock viva.',
+        unlocks: ['30 custom Q&As', 'Flashcard study mode', 'Timed mock viva + grading'],
+        amount: 300,
+      });
+    }
+  };
+
   const handleGenerateViva = async (tier: 'solo' | 'team') => {
     if (!project) return;
     setGenerating(true);
+    setVivaStage(1);
     setError('');
+    const timer = setInterval(() => {
+      setVivaStage((s) => (s < 3 ? s + 1 : s));
+    }, 4500);
     try {
       const res = await api.generateViva(project.id, tier);
+      clearInterval(timer);
+      setVivaStage(4);
       setProject(res.project);
       pushToast({ tone: 'success', title: '30 Viva questions ready' });
     } catch (err) {
+      clearInterval(timer);
+      if (err instanceof PaymentRequiredError) {
+        setGenerating(false);
+        openVivaPayModal(tier);
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Could not generate Viva pack.');
     } finally {
+      clearInterval(timer);
       setGenerating(false);
     }
   };
@@ -205,8 +250,8 @@ function VivaContent({ projectId }: { projectId: string }) {
         <Navbar />
         <div className="mx-auto max-w-md px-4 py-20 text-center">
           <h1 className="text-2xl font-semibold">Paper not found</h1>
-          <Link href="/dashboard" className="mt-4 inline-block">
-            <Button>Back to dashboard</Button>
+          <Link href="/dashboard" className={buttonClasses({ className: 'mt-4' })}>
+            Back to dashboard
           </Link>
         </div>
       </div>
@@ -259,10 +304,15 @@ function VivaContent({ projectId }: { projectId: string }) {
 
           {viva && (
             <div className="flex flex-wrap items-center gap-2">
-              {project.viva_tier === 'team' && (
+              {project.viva_tier === 'team' ? (
                 <Button size="sm" variant="secondary" onClick={copyTeamLink}>
                   <Copy className="h-3.5 w-3.5" />
                   <span>Copy team link</span>
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => openVivaPayModal('team')}>
+                  <Users className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>Upgrade to team — ₹499</span>
                 </Button>
               )}
               <Button
@@ -284,7 +334,52 @@ function VivaContent({ projectId }: { projectId: string }) {
           </div>
         )}
 
-        {!viva ? (
+        {generating ? (
+          <Card className="mx-auto mt-8 max-w-2xl space-y-6 p-6 sm:p-8">
+            <div>
+              <h2 className="text-xl font-semibold">Preparing your Viva room</h2>
+              <p className="mt-1 text-sm text-[var(--text-muted)]">
+                Reading your manuscript and codebase to craft 30 examiner questions (~40 seconds).
+              </p>
+            </div>
+            <Progress
+              value={vivaStage === 1 ? 25 : vivaStage === 2 ? 55 : vivaStage === 3 ? 82 : 100}
+              label="Preparation progress"
+            />
+            <div className="space-y-2.5">
+              {[
+                { idx: 1, label: 'Analyzing your paper and repository architecture' },
+                { idx: 2, label: 'Writing 30 tricky panel questions & ideal answers' },
+                { idx: 3, label: 'Building your 60-second defense cheat-sheet' },
+                { idx: 4, label: 'Finalizing flashcards & mock viva simulator' },
+              ].map((st) => {
+                const done = vivaStage > st.idx;
+                const active = vivaStage === st.idx;
+                return (
+                  <div
+                    key={st.idx}
+                    className={`flex items-center gap-3 rounded-[10px] border px-4 py-3 text-sm ${
+                      done
+                        ? 'border-emerald-600/25 bg-emerald-600/10 text-[var(--text)]'
+                        : active
+                          ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--text)]'
+                          : 'border-[var(--border)] bg-[var(--surface-subtle)] text-[var(--text-muted)]'
+                    }`}
+                  >
+                    {done ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--success)]" />
+                    ) : active ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--accent)]" />
+                    ) : (
+                      <span className="h-4 w-4 shrink-0 rounded-full border border-[var(--border-strong)]" />
+                    )}
+                    <span>{st.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        ) : !viva ? (
           <div className="mt-8 grid gap-6 md:grid-cols-2">
             <Card className="flex flex-col justify-between p-6 sm:p-8">
               <div>
@@ -355,20 +450,18 @@ function VivaContent({ projectId }: { projectId: string }) {
                 className="mt-7 w-full"
                 loading={generating}
                 onClick={() => {
-                  if (project.viva_unlocked) handleGenerateViva('team');
-                  else {
-                    setPayModal({
-                      itemType: 'viva_team',
-                      tier: 'team',
-                      title: 'Viva prep (team of 4)',
-                      description: 'Role-tagged defense questions and shareable practice room.',
-                      unlocks: ['Questions tagged for 4 teammates', 'Shareable team link', 'Timed mock viva'],
-                      amount: 499,
-                    });
+                  if (project.viva_unlocked && project.viva_tier === 'team') {
+                    handleGenerateViva('team');
+                  } else {
+                    openVivaPayModal('team');
                   }
                 }}
               >
-                {project.viva_unlocked ? 'Generate team Viva pack' : 'Unlock team Viva room — ₹499'}
+                {project.viva_unlocked && project.viva_tier === 'team'
+                  ? 'Generate team Viva pack'
+                  : project.viva_unlocked
+                    ? 'Upgrade to team — ₹499'
+                    : 'Unlock team Viva room — ₹499'}
               </Button>
             </Card>
           </div>
