@@ -1,6 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { Skeleton } from '@/components/ui';
+
+const thumbnailCache = new Map<string, string>();
 
 interface PdfThumbnailProps {
   pdfUrl: string;
@@ -10,13 +13,23 @@ interface PdfThumbnailProps {
 
 export function PdfThumbnail({ pdfUrl, alt, className = '' }: PdfThumbnailProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [visible, setVisible] = useState(false);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [dataUrl, setDataUrl] = useState<string | null>(() => thumbnailCache.get(pdfUrl) || null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    const cached = thumbnailCache.get(pdfUrl);
+    if (cached) {
+      setDataUrl(cached);
+      setError(false);
+      return;
+    }
+    setDataUrl(null);
+  }, [pdfUrl]);
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!el) return;
+    if (!el || dataUrl) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
@@ -24,49 +37,65 @@ export function PdfThumbnail({ pdfUrl, alt, className = '' }: PdfThumbnailProps)
           observer.disconnect();
         }
       },
-      { rootMargin: '120px' }
+      { rootMargin: '160px' }
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [dataUrl]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || dataUrl) return;
     let cancelled = false;
+    let activeTask: { cancel: () => void; promise: Promise<unknown> } | null = null;
 
     async function renderFirstPage() {
-      setStatus('loading');
+      setError(false);
       try {
         const pdfjs = await import('pdfjs-dist');
         pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
         const doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
         if (cancelled) return;
         const page = await doc.getPage(1);
-        const canvas = canvasRef.current;
-        if (!canvas || cancelled) return;
+        if (cancelled) return;
+
         const baseViewport = page.getViewport({ scale: 1 });
-        const targetWidth = Math.max(260, containerRef.current?.clientWidth || 320);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+        const targetWidth = Math.max(360, containerRef.current?.clientWidth || 360);
         const scale = (targetWidth / baseViewport.width) * dpr;
         const viewport = page.getViewport({ scale });
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
-        canvas.style.width = '100%';
-        canvas.style.height = 'auto';
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        await page.render({ canvasContext: ctx, canvas, viewport }).promise;
-        if (!cancelled) setStatus('ready');
-      } catch {
-        if (!cancelled) setStatus('error');
+
+        // Dedicated offscreen canvas per render avoids "same canvas during multiple render()" errors
+        const offscreen = document.createElement('canvas');
+        offscreen.width = Math.floor(viewport.width);
+        offscreen.height = Math.floor(viewport.height);
+        const ctx = offscreen.getContext('2d');
+        if (!ctx || cancelled) return;
+
+        activeTask = page.render({ canvasContext: ctx, canvas: offscreen, viewport });
+        await activeTask.promise;
+        if (cancelled) return;
+
+        const url = offscreen.toDataURL('image/png');
+        thumbnailCache.set(pdfUrl, url);
+        setDataUrl(url);
+      } catch (err) {
+        const name = (err as { name?: string })?.name || '';
+        if (!cancelled && name !== 'RenderingCancelledException') {
+          setError(true);
+        }
       }
     }
 
     renderFirstPage();
     return () => {
       cancelled = true;
+      try {
+        activeTask?.cancel();
+      } catch {
+        // ignore cancellation errors
+      }
     };
-  }, [pdfUrl, visible]);
+  }, [pdfUrl, visible, dataUrl]);
 
   return (
     <div
@@ -74,18 +103,16 @@ export function PdfThumbnail({ pdfUrl, alt, className = '' }: PdfThumbnailProps)
       aria-label={alt}
       className={`relative overflow-hidden rounded-[10px] border border-[var(--border)] bg-white ${className}`}
     >
-      {status === 'loading' && (
-        <div className="aspect-[8.5/11] w-full animate-pulse bg-[var(--surface-subtle)]" />
-      )}
-      {status === 'error' && (
+      {dataUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={dataUrl} alt={alt} className="block w-full object-cover object-top" />
+      ) : error ? (
         <div className="flex aspect-[8.5/11] w-full items-center justify-center bg-[var(--surface-subtle)] p-4 text-center text-xs text-[var(--text-muted)]">
-          Preview available when backend is running
+          Preview unavailable
         </div>
+      ) : (
+        <Skeleton className="aspect-[8.5/11] w-full rounded-none" />
       )}
-      <canvas
-        ref={canvasRef}
-        className={status === 'ready' ? 'block w-full' : 'hidden'}
-      />
     </div>
   );
 }

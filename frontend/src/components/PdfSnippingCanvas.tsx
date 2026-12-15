@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, Sparkles, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { SourceMapBox } from '@/lib/types';
 
@@ -46,8 +46,8 @@ export function PdfSnippingCanvas({
   externalZoomDelta = 0,
 }: PdfSnippingCanvasProps) {
   const [numPages, setNumPages] = useState(0);
-  const [zoomMultiplier, setZoomMultiplier] = useState(1); // 1 = fit-to-width
-  const [fitScale, setFitScale] = useState(1);
+  const [zoomMultiplier, setZoomMultiplier] = useState(1);
+  const [fitScale, setFitScale] = useState<number | null>(null);
   const [loadingPdf, setLoadingPdf] = useState(true);
   const [pdfError, setPdfError] = useState('');
 
@@ -57,11 +57,18 @@ export function PdfSnippingCanvas({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pageCanvasRefs = useRef<Record<number, HTMLCanvasElement | null>>({});
+  const renderTasksRef = useRef<Record<number, { cancel: () => void; promise: Promise<unknown> } | null>>({});
+  const pageBaseWidthRef = useRef<number>(612);
   const pdfDocRef = useRef<{
     numPages: number;
     getPage: (n: number) => Promise<{
       getViewport: (opts: { scale: number }) => { width: number; height: number };
-      render: (opts: { canvasContext: CanvasRenderingContext2D; viewport: unknown }) => {
+      render: (opts: {
+        canvasContext: CanvasRenderingContext2D;
+        canvas: HTMLCanvasElement;
+        viewport: unknown;
+      }) => {
+        cancel: () => void;
         promise: Promise<void>;
       };
     }>;
@@ -75,28 +82,28 @@ export function PdfSnippingCanvas({
     }
   }, [externalZoomDelta]);
 
-  // Measure container width so default PDF always fits without horizontal cropping
-  useEffect(() => {
-    const updateFitScale = async () => {
-      const doc = pdfDocRef.current;
-      const el = containerRef.current;
-      if (!doc || !el) return;
-      try {
-        const page = await doc.getPage(1);
-        const vp = page.getViewport({ scale: 1 });
-        const availableWidth = Math.max(280, el.clientWidth - 40);
-        // Cap max width on ultra-wide monitors at 760px for crisp readability
-        const targetWidth = Math.min(760, availableWidth);
-        setFitScale(targetWidth / vp.width);
-      } catch {
-        // ignore resize errors
-      }
-    };
+  const computeFitScale = useCallback(() => {
+    const el = containerRef.current;
+    if (!el) return 1;
+    // Account for horizontal padding (px-3 sm:px-5) + border so page never overflows horizontally
+    const horizontalChrome = el.clientWidth < 640 ? 28 : 44;
+    const availableWidth = Math.max(240, el.clientWidth - horizontalChrome);
+    const targetWidth = Math.min(760, availableWidth);
+    return targetWidth / pageBaseWidthRef.current;
+  }, []);
 
-    updateFitScale();
-    window.addEventListener('resize', updateFitScale);
-    return () => window.removeEventListener('resize', updateFitScale);
-  }, [numPages]);
+  // Recompute fit-to-width cleanly on container resize (mobile rotation, desktop panel toggle)
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (pdfDocRef.current) {
+        setFitScale(computeFitScale());
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [computeFitScale]);
 
   useEffect(() => {
     let cancelled = false;
@@ -108,7 +115,12 @@ export function PdfSnippingCanvas({
         pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
         const doc = await pdfjs.getDocument({ url: pdfUrl }).promise;
         if (cancelled) return;
+        const firstPage = await doc.getPage(1);
+        if (cancelled) return;
+        pageBaseWidthRef.current = firstPage.getViewport({ scale: 1 }).width;
         pdfDocRef.current = doc as unknown as typeof pdfDocRef.current;
+        // Compute fitScale BEFORE rendering pages so first paint is never cropped
+        setFitScale(computeFitScale());
         setNumPages(doc.numPages);
       } catch (err) {
         if (!cancelled) {
@@ -122,10 +134,12 @@ export function PdfSnippingCanvas({
     return () => {
       cancelled = true;
     };
-  }, [pdfUrl]);
+  }, [pdfUrl, computeFitScale]);
 
   useEffect(() => {
     let cancelled = false;
+    const activeTasks = renderTasksRef.current;
+
     async function renderPages() {
       const doc = pdfDocRef.current;
       if (!doc || numPages === 0 || !fitScale) return;
@@ -137,21 +151,61 @@ export function PdfSnippingCanvas({
         if (cancelled) return;
         const canvas = pageCanvasRefs.current[p];
         if (!canvas) continue;
+
+        // Cancel any previous render task on this same canvas before starting a new one
+        const prevTask = activeTasks[p];
+        if (prevTask) {
+          try {
+            prevTask.cancel();
+            await prevTask.promise.catch(() => {});
+          } catch {
+            // ignore cancellation error
+          }
+          activeTasks[p] = null;
+        }
+        if (cancelled) return;
+
         const page = await doc.getPage(p);
+        if (cancelled) return;
         const viewport = page.getViewport({ scale: effectiveScale });
         const outputViewport = page.getViewport({ scale: effectiveScale * dpr });
         canvas.width = Math.floor(outputViewport.width);
         canvas.height = Math.floor(outputViewport.height);
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
+
         const ctx = canvas.getContext('2d');
         if (!ctx) continue;
-        await page.render({ canvasContext: ctx, viewport: outputViewport }).promise;
+
+        const task = page.render({ canvasContext: ctx, canvas, viewport: outputViewport });
+        activeTasks[p] = task;
+        try {
+          await task.promise;
+        } catch (err) {
+          const name = (err as { name?: string })?.name || '';
+          if (name !== 'RenderingCancelledException') {
+            throw err;
+          }
+        } finally {
+          if (activeTasks[p] === task) {
+            activeTasks[p] = null;
+          }
+        }
       }
     }
+
     renderPages();
     return () => {
       cancelled = true;
+      Object.keys(activeTasks).forEach((k) => {
+        const idx = Number(k);
+        try {
+          activeTasks[idx]?.cancel();
+        } catch {
+          // ignore
+        }
+        activeTasks[idx] = null;
+      });
     };
   }, [numPages, fitScale, zoomMultiplier, pdfUrl]);
 
@@ -282,7 +336,7 @@ export function PdfSnippingCanvas({
       {/* PDF Pages Area */}
       <div
         ref={containerRef}
-        className="studio-canvas-bg relative flex-1 overflow-auto px-3 py-6 sm:px-5"
+        className="studio-canvas-bg relative flex-1 overflow-auto px-3 py-5 sm:px-5 sm:py-6"
       >
         {loadingPdf && (
           <div className="flex h-64 items-center justify-center gap-2 text-sm text-[var(--text-muted)]">
@@ -302,14 +356,14 @@ export function PdfSnippingCanvas({
             const pageBoxes = sourceMap.filter((b) => b.page === pageNum);
             const activeSel = selection?.page === pageNum ? selection : null;
 
-            // Clamp anchored popover vertically so selections near the bottom flip UP cleanly
             const placeAbove = activeSel ? activeSel.y + activeSel.height > 0.62 : false;
+            const anchorRight = activeSel ? activeSel.x > 0.44 : false;
 
             return (
               <div
                 key={`${pdfUrl}-${pageNum}`}
                 id={`pdf-page-${pageNum}`}
-                className={`relative select-none rounded-md border border-[var(--border)] bg-white shadow-[var(--shadow-md)] ${
+                className={`relative max-w-full select-none rounded-md border border-[var(--border)] bg-white shadow-[var(--shadow-md)] ${
                   editMode ? 'cursor-crosshair' : 'cursor-default'
                 }`}
                 onMouseDown={(e) => handleMouseDown(pageNum, e)}
@@ -351,21 +405,23 @@ export function PdfSnippingCanvas({
                       height: `${activeSel.height * 100}%`,
                     }}
                   >
-                    <span className="absolute -top-6 left-0 rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white shadow-sm">
+                    <span className="absolute -top-6 left-0 max-w-[220px] truncate rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white shadow-sm">
                       {matchedBox ? matchedBox.label : `Page ${pageNum}`}
                     </span>
                   </div>
                 )}
 
-                {/* Viewport-clamped Popover */}
+                {/* Viewport-clamped Popover (vertical + horizontal collision handling) */}
                 {activeSel && !dragStart && (
                   <div
                     onMouseDown={(e) => e.stopPropagation()}
-                    className="absolute z-30 w-[min(340px,92%)] rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 text-[var(--text)] shadow-[var(--shadow-md)]"
+                    className="absolute z-30 w-[min(320px,calc(100%-16px))] rounded-[14px] border border-[var(--border)] bg-[var(--surface)] p-3.5 text-[var(--text)] shadow-[var(--shadow-md)]"
                     style={{
-                      left: `${Math.max(4, Math.min(54, activeSel.x * 100))}%`,
+                      ...(anchorRight
+                        ? { right: `${Math.max(2, Math.min(20, (1 - (activeSel.x + activeSel.width)) * 100))}%` }
+                        : { left: `${Math.max(2, Math.min(38, activeSel.x * 100))}%` }),
                       ...(placeAbove
-                        ? { bottom: `${Math.max(6, (1 - activeSel.y) * 100 + 2)}%` }
+                        ? { bottom: `${Math.max(4, (1 - activeSel.y) * 100 + 2)}%` }
                         : { top: `${Math.min(72, (activeSel.y + activeSel.height) * 100 + 2)}%` }),
                     }}
                   >
@@ -383,7 +439,6 @@ export function PdfSnippingCanvas({
                       </button>
                     </div>
 
-                    {/* Quick actions submit immediately */}
                     <div className="mb-2.5 flex flex-wrap gap-1.5">
                       {QUICK_ACTIONS.map((action) => (
                         <button
@@ -410,13 +465,13 @@ export function PdfSnippingCanvas({
                           }
                         }}
                         placeholder="Describe what to change..."
-                        className="min-h-[38px] flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+                        className="min-h-[38px] min-w-0 flex-1 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-3 text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
                       />
                       <button
                         type="button"
                         disabled={patching || !prompt.trim()}
                         onClick={() => submitInstruction(prompt)}
-                        className="inline-flex min-h-[38px] items-center gap-1 rounded-[8px] bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                        className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-[8px] bg-[var(--accent)] px-3 text-xs font-medium text-white hover:bg-[var(--accent-hover)] disabled:opacity-50"
                       >
                         {patching ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
