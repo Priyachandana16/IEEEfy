@@ -105,14 +105,15 @@ export function Navbar() {
             </Link>
           </div>
 
-          <IconButton
-            label="Open navigation menu"
-            variant="secondary"
-            onClick={() => setMobileOpen(true)}
-            className="md:hidden"
-          >
-            <Menu className="h-5 w-5" strokeWidth={1.75} />
-          </IconButton>
+          <div className="md:hidden">
+            <IconButton
+              label="Open navigation menu"
+              variant="secondary"
+              onClick={() => setMobileOpen(true)}
+            >
+              <Menu className="h-5 w-5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
         </div>
       </div>
 

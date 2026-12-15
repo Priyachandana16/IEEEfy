@@ -578,11 +578,10 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         </div>
         <div className="space-y-1">
           <div
-            className={`group flex items-center justify-between rounded-[8px] px-2.5 py-2 text-sm transition ${
-              activeBlockId === 'blk_abstract'
-                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
-            }`}
+            className={`group flex items-center justify-between rounded-[8px] px-2.5 py-2 text-sm transition ${activeBlockId === 'blk_abstract'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
+              }`}
           >
             <button
               type="button"
@@ -613,11 +612,10 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
           {sections.map((sec) => (
             <div
               key={sec.block_id}
-              className={`group flex items-center justify-between rounded-[8px] px-2.5 py-2 text-sm transition ${
-                activeBlockId === sec.block_id
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
-              }`}
+              className={`group flex items-center justify-between rounded-[8px] px-2.5 py-2 text-sm transition ${activeBlockId === sec.block_id
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text)] hover:bg-[var(--surface-subtle)]'
+                }`}
             >
               <button
                 type="button"
@@ -1053,63 +1051,64 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            size="sm"
-            variant={editMode ? 'primary' : 'secondary'}
-            onClick={() => setEditMode((v) => !v)}
-            className="hidden sm:inline-flex"
-          >
-            <Crop className="h-3.5 w-3.5" />
-            <span>{editMode ? 'Select & edit' : 'Browse'}</span>
-          </Button>
+          <div className="hidden items-center gap-1.5 sm:flex">
+            <Button
+              size="sm"
+              variant={editMode ? 'primary' : 'secondary'}
+              onClick={() => setEditMode((v) => !v)}
+            >
+              <Crop className="h-3.5 w-3.5" />
+              <span>{editMode ? 'Select & edit' : 'Browse'}</span>
+            </Button>
 
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setShowLatex((v) => !v)}
-            className="hidden md:inline-flex"
-          >
-            <Code className="h-3.5 w-3.5" />
-            <span>{showLatex ? 'PDF' : 'LaTeX'}</span>
-          </Button>
+            <div className="hidden md:block">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setShowLatex((v) => !v)}
+              >
+                <Code className="h-3.5 w-3.5" />
+                <span>{showLatex ? 'PDF' : 'LaTeX'}</span>
+              </Button>
+            </div>
 
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={handleRecompile}
-            loading={recompiling}
-            className="hidden sm:inline-flex"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${recompiling ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={handleRecompile}
+              loading={recompiling}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${recompiling ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </Button>
 
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => {
-              setCmdQuery('');
-              setCmdIndex(0);
-              setCmdOpen(true);
-            }}
-            aria-label="Open command menu"
-            className="hidden sm:inline-flex"
-          >
-            <Command className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Commands</span>
-          </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setCmdQuery('');
+                setCmdIndex(0);
+                setCmdOpen(true);
+              }}
+              aria-label="Open command menu"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Commands</span>
+            </Button>
+          </div>
 
           {/* Compact mobile More trigger */}
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => setMobileSheet('more')}
-            aria-label="More studio actions"
-            className="sm:hidden"
-          >
-            <MoreHorizontal className="h-4 w-4" />
-            <span>More</span>
-          </Button>
+          <div className="sm:hidden">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setMobileSheet('more')}
+              aria-label="More studio actions"
+            >
+              <MoreHorizontal className="h-4 w-4" />
+              <span>More</span>
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -1163,9 +1162,8 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
             setRightTab('edit');
             setMobileSheet('panel');
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
-            editMode ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-          }`}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${editMode ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+            }`}
         >
           <Edit3 className="h-4 w-4" />
           <span>Edit</span>
