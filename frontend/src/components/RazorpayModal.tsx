@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, CreditCard, Lock, Receipt, ShieldCheck, Smartphone } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
@@ -53,6 +53,15 @@ export function RazorpayModal({
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState('');
   const [receipt, setReceipt] = useState<TransactionRecord | null>(null);
+  const [razorpayLive, setRazorpayLive] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    api
+      .health()
+      .then((h) => setRazorpayLive(Boolean(h.razorpay_configured)))
+      .catch(() => setRazorpayLive(false));
+  }, [open]);
 
   const handlePay = async () => {
     setError('');
@@ -270,10 +279,17 @@ export function RazorpayModal({
           </Button>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheck className="h-3.5 w-3.5 text-[var(--success)]" />
-              Secured by Razorpay
-            </span>
+            {razorpayLive ? (
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--success)]" />
+                Secured by Razorpay
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-3.5 w-3.5 text-[var(--warning)]" />
+                Test mode — no real money charged
+              </span>
+            )}
             <Link href="/refunds" className="underline underline-offset-4 hover:text-[var(--text)]">
               Refund policy
             </Link>

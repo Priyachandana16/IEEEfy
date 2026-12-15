@@ -20,10 +20,11 @@ export default function PrivacyPage() {
             </p>
           </section>
           <section>
-            <h2 className="text-base font-semibold text-[var(--text)]">2. Ownership &amp; training</h2>
+            <h2 className="text-base font-semibold text-[var(--text)]">2. Ownership &amp; AI processing</h2>
             <p className="mt-1.5">
-              You retain 100% ownership of your code, diagrams, and manuscripts. We do not sell your
-              data or use your uploaded repositories or papers to train AI models.
+              You retain 100% ownership of your code, diagrams, and manuscripts. Uploaded excerpts
+              and manuscript text are sent to OpenAI&apos;s API solely to draft, edit, and review
+              your paper; we do not sell your data or use your private repositories to train models.
             </p>
           </section>
           <section>
