@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowDown,
@@ -10,6 +10,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  FileText,
   ImagePlus,
   Loader2,
   Plus,
@@ -18,11 +19,13 @@ import {
 } from 'lucide-react';
 import { RequireAuth, useAuth } from '@/components/AuthProvider';
 import { Navbar } from '@/components/Navbar';
+import { PdfThumbnail } from '@/components/PdfThumbnail';
 import { RazorpayModal } from '@/components/RazorpayModal';
 import {
   Badge,
   Button,
   Card,
+  Dialog,
   Dropzone,
   Input,
   Progress,
@@ -34,9 +37,21 @@ import {
 } from '@/components/ui';
 import { api } from '@/lib/api';
 import { PUBLICATION_TEMPLATES, getTemplateMeta } from '@/lib/templates';
-import { Project } from '@/lib/types';
+import { Project, PublicationTemplate } from '@/lib/types';
 
 const DRAFT_STORAGE_PREFIX = 'ieeefy_wizard_draft_';
+const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+
+function stripSectionPrefix(heading: string): string {
+  return (heading || '').replace(/^(?:[IVX]+|\d+)\.\s+/i, '').trim();
+}
+
+function formatSectionPrefix(index: number, templateId: string): string {
+  if (templateId.startsWith('ieee')) {
+    return `${ROMAN_NUMERALS[index] || index + 1}.`;
+  }
+  return `${index + 1}.`;
+}
 
 function WizardContent() {
   const router = useRouter();
@@ -58,22 +73,24 @@ function WizardContent() {
   const [newPoint, setNewPoint] = useState('');
   const [basePdf, setBasePdf] = useState<File | null>(null);
   const [repoZip, setRepoZip] = useState<File | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ title?: string; description?: string }>({});
 
   // Step 2: Template & pages
   const [templateId, setTemplateId] = useState(initialTemplate);
   const [targetPages, setTargetPages] = useState(6);
+  const [previewTpl, setPreviewTpl] = useState<PublicationTemplate | null>(null);
 
   // Step 3: Outline & figures
   const [ingesting, setIngesting] = useState(false);
   const [project, setProject] = useState<Project | null>(null);
   const [slotBusy, setSlotBusy] = useState<string | null>(null);
   const [aiPaySlotId, setAiPaySlotId] = useState<string | null>(null);
+  const sectionInputRefs = useRef<Record<number, HTMLInputElement | null>>({});
 
   // Step 4: Generation progress
   const [synthStage, setSynthStage] = useState(0);
   const [validationError, setValidationError] = useState('');
 
-  // Hydrate autosaved draft & user's own name (never a stranger's)
   useEffect(() => {
     if (!profile) return;
     try {
@@ -99,7 +116,6 @@ function WizardContent() {
     }
   }, [profile, searchParams]);
 
-  // Autosave every field
   useEffect(() => {
     if (!profile) return;
     try {
@@ -127,9 +143,30 @@ function WizardContent() {
     setNewPoint('');
   };
 
+  const validateStep1 = (): boolean => {
+    const errs: { title?: string; description?: string } = {};
+    if (!title.trim()) errs.title = 'Enter a paper title.';
+    if (!description.trim()) errs.description = 'Describe what your project does.';
+    setFieldErrors(errs);
+
+    if (errs.title) {
+      const el = document.getElementById('wizard-title');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+      return false;
+    }
+    if (errs.description) {
+      const el = document.getElementById('wizard-description');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+      return false;
+    }
+    return true;
+  };
+
   const handleBuildOutline = async () => {
-    if (!title.trim() || !description.trim()) {
-      setValidationError('Enter both a paper title and a short description of your project.');
+    if (!validateStep1()) {
+      setStep(1);
       return;
     }
     setValidationError('');
@@ -183,6 +220,7 @@ function WizardContent() {
     if (!project) return;
     const current = project.outline_script?.sections || [];
     const nextIdx = current.length + 1;
+    const newIndex = current.length;
     setProject({
       ...project,
       outline_script: {
@@ -198,6 +236,15 @@ function WizardContent() {
         ],
       },
     });
+    // Focus and select the newly added section heading so the user can name it right away
+    setTimeout(() => {
+      const input = sectionInputRefs.current[newIndex];
+      if (input) {
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        input.focus();
+        input.select();
+      }
+    }, 30);
   };
 
   const handleUploadSlotFile = async (slotId: string, file: File) => {
@@ -242,13 +289,22 @@ function WizardContent() {
     setValidationError('');
     setSynthStage(1);
 
+    // Send cleanly renumbered headings matching current order
+    const renumberedOutline = {
+      ...project.outline_script,
+      sections: (project.outline_script?.sections || []).map((sec, idx) => ({
+        ...sec,
+        heading: `${formatSectionPrefix(idx, templateId)} ${stripSectionPrefix(sec.heading) || `Section ${idx + 1}`}`,
+      })),
+    };
+
     const timer = setInterval(() => {
       setSynthStage((s) => (s < 3 ? s + 1 : s));
     }, 3200);
 
     try {
       const res = await api.synthesizeProject(project.id, {
-        outline_override: project.outline_script,
+        outline_override: renumberedOutline,
         template_id: templateId,
         target_pages: targetPages,
       });
@@ -368,9 +424,16 @@ function WizardContent() {
               <Card className="space-y-6 p-6">
                 <div className="grid gap-5 sm:grid-cols-2">
                   <Input
+                    id="wizard-title"
                     label="Paper title *"
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    error={fieldErrors.title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (fieldErrors.title && e.target.value.trim()) {
+                        setFieldErrors((prev) => ({ ...prev, title: undefined }));
+                      }
+                    }}
                     placeholder="e.g. Low-Latency Traffic Detection Using YOLOv8"
                   />
                   <Input
@@ -408,10 +471,17 @@ function WizardContent() {
                 </div>
 
                 <Textarea
+                  id="wizard-description"
                   label="What does your project do? *"
                   rows={4}
                   value={description}
-                  onChange={(e) => setDescription(e.target.value)}
+                  error={fieldErrors.description}
+                  onChange={(e) => {
+                    setDescription(e.target.value);
+                    if (fieldErrors.description && e.target.value.trim()) {
+                      setFieldErrors((prev) => ({ ...prev, description: undefined }));
+                    }
+                  }}
                   placeholder="Explain the problem, your approach, datasets or APIs used, and any accuracy or speed results."
                 />
 
@@ -458,13 +528,7 @@ function WizardContent() {
                 <div className="flex justify-end border-t border-[var(--border)] pt-4">
                   <Button
                     onClick={() => {
-                      if (!title.trim() || !description.trim()) {
-                        setValidationError(
-                          'Enter both a paper title and a description before continuing.'
-                        );
-                        return;
-                      }
-                      setValidationError('');
+                      if (!validateStep1()) return;
                       setStep(2);
                     }}
                   >
@@ -475,7 +539,7 @@ function WizardContent() {
               </Card>
             )}
 
-            {/* STEP 2 */}
+            {/* STEP 2 WITH REAL PDF PREVIEWS */}
             {step === 2 && (
               <div className="space-y-6">
                 <Card className="p-6">
@@ -502,39 +566,68 @@ function WizardContent() {
                     </div>
                   </div>
 
-                  <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
                     {PUBLICATION_TEMPLATES.map((tpl) => {
                       const active = tpl.id === templateId;
                       return (
-                        <button
+                        <div
                           key={tpl.id}
-                          type="button"
-                          onClick={() => setTemplateId(tpl.id)}
-                          className={`flex flex-col justify-between rounded-[12px] border p-4 text-left transition ${
+                          className={`flex flex-col justify-between rounded-[12px] border p-4 transition ${
                             active
                               ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                               : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--border-strong)]'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <span className="text-xs font-medium text-[var(--text-muted)]">
-                                {tpl.publisher} • {tpl.columns === 2 ? '2-column' : '1-column'}
-                              </span>
-                              <h3 className="mt-0.5 text-sm font-semibold text-[var(--text)]">
-                                {tpl.name}
-                              </h3>
-                            </div>
-                            {active && (
-                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
-                                <Check className="h-3 w-3" />
-                              </span>
-                            )}
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => setTemplateId(tpl.id)}
+                              className="block w-full text-left"
+                            >
+                              <PdfThumbnail
+                                pdfUrl={api.templateSamplePdfUrl(tpl.id)}
+                                alt={`${tpl.name} PDF preview`}
+                                className="mb-3 max-h-40"
+                              />
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <span className="text-xs font-medium text-[var(--text-muted)]">
+                                    {tpl.publisher} • {tpl.columns === 2 ? '2-column' : '1-column'}
+                                  </span>
+                                  <h3 className="mt-0.5 text-sm font-semibold text-[var(--text)]">
+                                    {tpl.name}
+                                  </h3>
+                                </div>
+                                {active && (
+                                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-white">
+                                    <Check className="h-3 w-3" />
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                                {tpl.description}
+                              </p>
+                            </button>
                           </div>
-                          <p className="mt-2 text-xs leading-relaxed text-[var(--text-muted)]">
-                            {tpl.description}
-                          </p>
-                        </button>
+
+                          <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5 text-xs">
+                            <button
+                              type="button"
+                              onClick={() => setPreviewTpl(tpl)}
+                              className="inline-flex items-center gap-1 font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span>Zoom preview</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTemplateId(tpl.id)}
+                              className="font-medium text-[var(--accent)]"
+                            >
+                              {active ? 'Selected' : 'Select'}
+                            </button>
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
@@ -562,7 +655,7 @@ function WizardContent() {
               </div>
             )}
 
-            {/* STEP 3 */}
+            {/* STEP 3 WITH LIVE POSITIONAL NUMBERING */}
             {step === 3 && project && (
               <div className="space-y-6">
                 <Card className="p-6">
@@ -580,55 +673,66 @@ function WizardContent() {
                   </div>
 
                   <div className="mt-4 space-y-2.5">
-                    {(project.outline_script?.sections || []).map((sec, idx, arr) => (
-                      <div
-                        key={`${sec.block_id}-${idx}`}
-                        className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5"
-                      >
-                        <div className="flex items-center gap-2">
-                          <input
-                            value={sec.heading}
-                            onChange={(e) => {
-                              const next = { ...project.outline_script };
-                              const list = [...(next.sections || [])];
-                              list[idx] = { ...list[idx], heading: e.target.value };
-                              next.sections = list;
-                              setProject({ ...project, outline_script: next });
-                            }}
-                            aria-label={`Section ${idx + 1} heading`}
-                            className="min-h-[36px] flex-1 rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)]"
-                          />
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveSection(idx, -1)}
-                            aria-label="Move section up"
-                            className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
-                          >
-                            <ArrowUp className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === arr.length - 1}
-                            onClick={() => moveSection(idx, 1)}
-                            aria-label="Move section down"
-                            className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
-                          >
-                            <ArrowDown className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={arr.length <= 2}
-                            onClick={() => removeSection(idx)}
-                            aria-label="Remove section"
-                            className="rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--danger)] disabled:opacity-30"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
+                    {(project.outline_script?.sections || []).map((sec, idx, arr) => {
+                      const cleanTitle = stripSectionPrefix(sec.heading);
+                      const livePrefix = formatSectionPrefix(idx, templateId);
+                      return (
+                        <div
+                          key={sec.block_id || idx}
+                          className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="tabular-nums shrink-0 rounded bg-[var(--surface)] px-2 py-1 text-xs font-semibold text-[var(--accent)]">
+                              {livePrefix}
+                            </span>
+                            <input
+                              ref={(el) => {
+                                sectionInputRefs.current[idx] = el;
+                              }}
+                              value={cleanTitle}
+                              onChange={(e) => {
+                                const next = { ...project.outline_script };
+                                const list = [...(next.sections || [])];
+                                list[idx] = { ...list[idx], heading: e.target.value };
+                                next.sections = list;
+                                setProject({ ...project, outline_script: next });
+                              }}
+                              aria-label={`Section ${idx + 1} heading`}
+                              placeholder={`Section ${idx + 1}`}
+                              className="min-h-[36px] min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-2 text-sm font-semibold text-[var(--text)] focus:border-[var(--accent)] focus:bg-[var(--surface)]"
+                            />
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveSection(idx, -1)}
+                              aria-label="Move section up"
+                              className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === arr.length - 1}
+                              onClick={() => moveSection(idx, 1)}
+                              aria-label="Move section down"
+                              className="rounded p-1.5 text-[var(--text-muted)] hover:bg-[var(--surface)] disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={arr.length <= 2}
+                              onClick={() => removeSection(idx)}
+                              aria-label="Remove section"
+                              className="rounded p-1.5 text-[var(--text-muted)] hover:text-[var(--danger)] disabled:opacity-30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                          <p className="mt-1 px-2 text-xs text-[var(--text-muted)]">{sec.purpose}</p>
                         </div>
-                        <p className="mt-1 px-2 text-xs text-[var(--text-muted)]">{sec.purpose}</p>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </Card>
 
@@ -772,7 +876,6 @@ function WizardContent() {
             )}
           </div>
 
-          {/* Desktop summary sidebar */}
           <aside className="hidden lg:col-span-4 lg:block">
             <Card className="sticky top-24 p-6">
               <h2 className="text-sm font-semibold text-[var(--text)]">Paper summary</h2>
@@ -790,6 +893,36 @@ function WizardContent() {
       >
         {renderSummaryContent()}
       </Sheet>
+
+      <Dialog
+        open={Boolean(previewTpl)}
+        onClose={() => setPreviewTpl(null)}
+        title={previewTpl?.name || 'Template preview'}
+        description={previewTpl?.description}
+        maxWidth="max-w-2xl"
+      >
+        {previewTpl && (
+          <div className="space-y-4">
+            <PdfThumbnail
+              pdfUrl={api.templateSamplePdfUrl(previewTpl.id)}
+              alt={`Sample page for ${previewTpl.name}`}
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="secondary" onClick={() => setPreviewTpl(null)}>
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  setTemplateId(previewTpl.id);
+                  setPreviewTpl(null);
+                }}
+              >
+                Use this template
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
 
       {aiPaySlotId && project && (
         <RazorpayModal
