@@ -17,7 +17,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Footer } from '@/components/Footer';
 import { Navbar } from '@/components/Navbar';
 import { PdfThumbnail } from '@/components/PdfThumbnail';
-import { Badge, Button, Card, Dialog, buttonClasses } from '@/components/ui';
+import { Badge, Card, Dialog, buttonClasses } from '@/components/ui';
 import { api } from '@/lib/api';
 import { PUBLICATION_TEMPLATES } from '@/lib/templates';
 import { PublicationTemplate } from '@/lib/types';
