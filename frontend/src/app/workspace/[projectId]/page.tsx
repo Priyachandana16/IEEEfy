@@ -1,8 +1,9 @@
 'use client';
 
-import React, { use, useCallback, useEffect, useState } from 'react';
+import React, { use, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Code,
@@ -17,6 +18,7 @@ import {
   Layers,
   Lock,
   Mic,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,7 +27,6 @@ import {
   Undo2,
 } from 'lucide-react';
 import { RequireAuth } from '@/components/AuthProvider';
-import { Navbar } from '@/components/Navbar';
 import { PdfSnippingCanvas } from '@/components/PdfSnippingCanvas';
 import { PaymentItemType, RazorpayModal } from '@/components/RazorpayModal';
 import {
@@ -38,6 +39,7 @@ import {
   Tabs,
   Textarea,
   Tooltip,
+  buttonClasses,
   useToast,
 } from '@/components/ui';
 import { PaymentRequiredError, api } from '@/lib/api';
@@ -53,6 +55,103 @@ interface PendingDiff {
   userPrompt: string;
   pageNumber: number;
   boundingBox: { x: number; y: number; width: number; height: number };
+}
+
+interface PlaceholderMatch {
+  blockId: string;
+  sectionLabel: string;
+  token: string;
+}
+
+const PLACEHOLDER_REGEX = /\[(?![0-9,\s–-]+\])([^\[\]\n]{2,80})\]/g;
+
+function extractPlaceholders(project: Project | null): PlaceholderMatch[] {
+  if (!project?.paper_content) return [];
+  const matches: PlaceholderMatch[] = [];
+  const scan = (blockId: string, sectionLabel: string, text?: string) => {
+    if (!text) return;
+    const found = text.matchAll(PLACEHOLDER_REGEX);
+    for (const m of found) {
+      matches.push({ blockId, sectionLabel, token: m[0] });
+    }
+  };
+  scan('blk_title', 'Title', project.paper_content.title);
+  scan('blk_abstract', 'Abstract', project.paper_content.abstract);
+  for (const sec of project.paper_content.sections || []) {
+    scan(sec.block_id, sec.heading, sec.content);
+  }
+  return matches;
+}
+
+function renderHighlightedText(text: string) {
+  const parts: React.ReactNode[] = [];
+  let lastIdx = 0;
+  for (const match of text.matchAll(PLACEHOLDER_REGEX)) {
+    const start = match.index ?? 0;
+    if (start > lastIdx) {
+      parts.push(text.slice(lastIdx, start));
+    }
+    parts.push(
+      <mark
+        key={`${start}-${match[0]}`}
+        className="rounded bg-amber-400/30 px-1 py-0.5 font-medium text-[var(--text)]"
+      >
+        {match[0]}
+      </mark>
+    );
+    lastIdx = start + match[0].length;
+  }
+  if (lastIdx < text.length) parts.push(text.slice(lastIdx));
+  return parts;
+}
+
+/** Simple word-level LCS diff to highlight changed words cleanly in Before / After */
+function computeWordDiff(before: string, after: string) {
+  const a = before.split(/(\s+)/);
+  const b = after.split(/(\s+)/);
+  // Limit DP size on huge blocks gracefully
+  if (a.length * b.length > 60000) {
+    return {
+      beforeTokens: a.map((text) => ({ text, changed: false })),
+      afterTokens: b.map((text) => ({ text, changed: true })),
+    };
+  }
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] =
+        a[i] === b[j] ? 1 + dp[i + 1][j + 1] : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const beforeTokens: Array<{ text: string; changed: boolean }> = [];
+  const afterTokens: Array<{ text: string; changed: boolean }> = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      beforeTokens.push({ text: a[i], changed: false });
+      afterTokens.push({ text: b[j], changed: false });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      beforeTokens.push({ text: a[i], changed: a[i].trim().length > 0 });
+      i++;
+    } else {
+      afterTokens.push({ text: b[j], changed: b[j].trim().length > 0 });
+      j++;
+    }
+  }
+  while (i < m) {
+    beforeTokens.push({ text: a[i], changed: a[i].trim().length > 0 });
+    i++;
+  }
+  while (j < n) {
+    afterTokens.push({ text: b[j], changed: b[j].trim().length > 0 });
+    j++;
+  }
+  return { beforeTokens, afterTokens };
 }
 
 function WorkspaceContent({ projectId }: { projectId: string }) {
@@ -72,17 +171,17 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
   const [pdfVersion, setPdfVersion] = useState(1);
 
   // Mobile sheets
-  const [mobileSheet, setMobileSheet] = useState<'outline' | 'panel' | null>(null);
+  const [mobileSheet, setMobileSheet] = useState<'outline' | 'panel' | 'more' | null>(null);
 
   // Operations
   const [patching, setPatching] = useState(false);
   const [shieldRunning, setShieldRunning] = useState(false);
   const [recompiling, setRecompiling] = useState(false);
 
-  // Before / After Diff dialog after AI rewrite
+  // Before / After Diff dialog
   const [pendingDiff, setPendingDiff] = useState<PendingDiff | null>(null);
 
-  // Direct text editor modal
+  // Direct text editor dialog
   const [directEdit, setDirectEdit] = useState<{
     blockId: string;
     heading: string;
@@ -90,9 +189,13 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
   } | null>(null);
   const [savingDirect, setSavingDirect] = useState(false);
 
+  // Placeholder warning before export
+  const [pendingExportFmt, setPendingExportFmt] = useState<'pdf' | 'docx' | 'tex' | null>(null);
+
   // Command palette (Cmd+K)
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
+  const [cmdIndex, setCmdIndex] = useState(0);
 
   // Payment unlock modal
   const [payModal, setPayModal] = useState<{
@@ -119,6 +222,26 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
   useEffect(() => {
     loadWorkspace();
   }, [loadWorkspace]);
+
+  // Dynamic browser title for the Studio
+  useEffect(() => {
+    if (project?.title) {
+      document.title = `${project.title} · IEEEfy Studio`;
+    } else {
+      document.title = 'Studio · IEEEfy';
+    }
+  }, [project?.title]);
+
+  const placeholders = useMemo(() => extractPlaceholders(project), [project]);
+  const placeholderBlocks = useMemo(
+    () => new Set(placeholders.map((p) => p.blockId)),
+    [placeholders]
+  );
+
+  const wordDiff = useMemo(() => {
+    if (!pendingDiff) return null;
+    return computeWordDiff(pendingDiff.previousText, pendingDiff.updatedText);
+  }, [pendingDiff]);
 
   const humanLabelForBlock = useCallback(
     (blockId: string) => {
@@ -184,28 +307,25 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
       if (!project) return;
       const target = editItem || visualEdits[0];
       if (!target || !target.previous_block) {
-        pushToast({ tone: 'info', title: 'Nothing to undo yet' });
+        pushToast({ tone: 'info', title: 'Nothing to revert yet' });
         return;
       }
       try {
         const res = await api.updateBlockContent(project.id, {
           block_id: target.block_id,
           content: target.previous_block,
-          change_summary: `Restored previous version of ${humanLabelForBlock(target.block_id)}`,
+          change_summary: `Reverted ${humanLabelForBlock(target.block_id)}`,
         });
         setProject(res.project);
         setVisualEdits(res.visual_edits);
         setPdfVersion((v) => v + 1);
         setPendingDiff(null);
-        pushToast({
-          tone: 'success',
-          title: 'Restored previous version',
-        });
+        pushToast({ tone: 'success', title: 'Reverted to previous version' });
       } catch (err) {
         pushToast({
           tone: 'error',
-          title: 'Restore failed',
-          description: err instanceof Error ? err.message : 'Unable to restore version',
+          title: 'Revert failed',
+          description: err instanceof Error ? err.message : 'Unable to revert version.',
         });
       }
     },
@@ -251,6 +371,21 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         description: `Estimated overlap ${res.metrics.similarity_score}%, AI-pattern score ${res.metrics.ai_score}%.`,
       });
     } catch (err) {
+      if (err instanceof PaymentRequiredError) {
+        setPayModal({
+          itemType: 'plagiarism_shield',
+          title: 'Originality & tone pass',
+          description:
+            'Rewrites repetitive phrasing, varies sentence cadence, and reduces overlap with your base PDF.',
+          unlocks: [
+            'Full multi-pass phrasing rewrite',
+            'Updated overlap & AI-pattern estimate',
+          ],
+          amount: 99,
+          onAfterUnlock: () => executeOriginalityPass(),
+        });
+        return;
+      }
       pushToast({
         tone: 'error',
         title: 'Originality pass failed',
@@ -279,7 +414,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
     });
   };
 
-  const handleExport = async (fmt: 'pdf' | 'docx' | 'tex') => {
+  const proceedExport = async (fmt: 'pdf' | 'docx' | 'tex') => {
     if (!project) return;
     if ((fmt === 'docx' || fmt === 'tex') && !project.is_paid) {
       openBaseUnlockModal();
@@ -307,7 +442,15 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
     }
   };
 
-  const handleRecompile = async () => {
+  const handleExport = (fmt: 'pdf' | 'docx' | 'tex') => {
+    if (placeholders.length > 0) {
+      setPendingExportFmt(fmt);
+      return;
+    }
+    proceedExport(fmt);
+  };
+
+  const handleRecompile = useCallback(async () => {
     if (!project) return;
     setRecompiling(true);
     try {
@@ -324,17 +467,20 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
     } finally {
       setRecompiling(false);
     }
-  };
+  }, [project, pushToast]);
 
-  // Keyboard shortcuts: Cmd/Ctrl+K, E, Cmd/Ctrl+Z, +/-
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const typing =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        setCmdQuery('');
+        setCmdIndex(0);
         setCmdOpen((o) => !o);
         return;
       }
@@ -362,9 +508,8 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[var(--bg)]">
-        <Navbar />
-        <div className="mx-auto max-w-7xl space-y-4 p-6">
+      <div className="min-h-screen bg-[var(--bg)] p-6">
+        <div className="mx-auto max-w-7xl space-y-4">
           <Skeleton className="h-12 w-full" />
           <div className="grid gap-4 lg:grid-cols-12">
             <Skeleton className="hidden h-[70vh] lg:col-span-3 lg:block" />
@@ -378,17 +523,14 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
 
   if (!project) {
     return (
-      <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-        <Navbar />
-        <div className="mx-auto max-w-md px-4 py-20 text-center">
-          <h1 className="text-2xl font-semibold">Paper not found</h1>
-          <p className="mt-2 text-sm text-[var(--text-muted)]">
-            {error || 'This project may have been removed or is unavailable.'}
-          </p>
-          <Link href="/dashboard" className="mt-6 inline-block">
-            <Button>Back to dashboard</Button>
-          </Link>
-        </div>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] px-4 text-center text-[var(--text)]">
+        <h1 className="text-2xl font-semibold">Paper not found</h1>
+        <p className="mt-2 text-sm text-[var(--text-muted)]">
+          {error || 'This project may have been removed or is unavailable.'}
+        </p>
+        <Link href="/dashboard" className={buttonClasses({ className: 'mt-6' })}>
+          Back to dashboard
+        </Link>
       </div>
     );
   }
@@ -418,6 +560,17 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
 
   const renderOutlinePanel = () => (
     <div className="space-y-6">
+      {placeholders.length > 0 && (
+        <div className="rounded-[10px] border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
+          <p className="font-semibold text-[var(--warning)]">
+            {placeholders.length} {placeholders.length === 1 ? 'value still needs' : 'values still need'} your input
+          </p>
+          <p className="mt-0.5 text-[var(--text-muted)]">
+            Replace bracketed placeholders like <span className="font-code">{placeholders[0].token}</span> using the pencil icon.
+          </p>
+        </div>
+      )}
+
       <div>
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-xs font-semibold text-[var(--text-muted)]">Document outline</h2>
@@ -440,6 +593,9 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
               className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
               <span className="truncate font-medium">Abstract</span>
+              {placeholderBlocks.has('blk_abstract') && (
+                <Badge tone="warning" className="shrink-0">Fill in</Badge>
+              )}
               {editedBlocks.has('blk_abstract') && (
                 <Badge tone="accent" className="shrink-0">Edited</Badge>
               )}
@@ -448,7 +604,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
               type="button"
               onClick={() => openDirectEditor('blk_abstract')}
               aria-label="Edit Abstract directly"
-              className="rounded p-1 text-[var(--text-muted)] opacity-70 hover:text-[var(--text)] group-hover:opacity-100"
+              className="rounded p-1.5 text-[var(--text-muted)] opacity-80 hover:text-[var(--text)] group-hover:opacity-100"
             >
               <Edit3 className="h-3.5 w-3.5" />
             </button>
@@ -472,6 +628,9 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                 className="flex min-w-0 flex-1 items-center gap-2 text-left"
               >
                 <span className="truncate">{sec.heading}</span>
+                {placeholderBlocks.has(sec.block_id) && (
+                  <Badge tone="warning" className="shrink-0">Fill in</Badge>
+                )}
                 {editedBlocks.has(sec.block_id) && (
                   <Badge tone="accent" className="shrink-0">Edited</Badge>
                 )}
@@ -480,7 +639,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                 type="button"
                 onClick={() => openDirectEditor(sec.block_id)}
                 aria-label={`Edit ${sec.heading} directly`}
-                className="rounded p-1 text-[var(--text-muted)] opacity-70 hover:text-[var(--text)] group-hover:opacity-100"
+                className="rounded p-1.5 text-[var(--text-muted)] opacity-80 hover:text-[var(--text)] group-hover:opacity-100"
               >
                 <Edit3 className="h-3.5 w-3.5" />
               </button>
@@ -503,7 +662,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
               className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent)] hover:underline"
             >
               <Undo2 className="h-3 w-3" />
-              <span>Undo last</span>
+              <span>Revert last</span>
             </button>
           )}
         </div>
@@ -530,7 +689,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                       className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-[var(--accent)] hover:underline"
                     >
                       <RotateCcw className="h-3 w-3" />
-                      <span>Restore</span>
+                      <span>Revert</span>
                     </button>
                   )}
                 </div>
@@ -548,9 +707,10 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
       <Tabs
         value={rightTab}
         onChange={setRightTab}
+        className="w-full justify-between"
         items={[
           { id: 'edit', label: 'Edit' },
-          { id: 'originality', label: 'Originality' },
+          { id: 'originality', label: 'Check' },
           { id: 'pages', label: 'Pages' },
           { id: 'export', label: 'Export' },
           { id: 'viva', label: 'Viva' },
@@ -563,7 +723,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
             <h3 className="text-sm font-semibold text-[var(--text)]">How to edit</h3>
             <p className="mt-1 text-xs leading-relaxed text-[var(--text-muted)]">
               Draw a box over any paragraph on the PDF to rewrite just that section with AI, or
-              click the edit pencil beside any section in the outline to type directly.
+              click the pencil beside any section in the outline to edit directly.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -577,13 +737,36 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => openDirectEditor(activeBlockId || sections[0]?.block_id || 'blk_abstract')}
+                onClick={() =>
+                  openDirectEditor(activeBlockId || sections[0]?.block_id || 'blk_abstract')
+                }
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 <span>Edit text directly</span>
               </Button>
             </div>
           </div>
+
+          {placeholders.length > 0 && (
+            <div className="rounded-[12px] border border-amber-500/35 bg-amber-500/10 p-4 text-xs">
+              <p className="font-semibold text-[var(--warning)]">
+                {placeholders.length} placeholder{placeholders.length === 1 ? '' : 's'} to fill in
+              </p>
+              <ul className="mt-2 space-y-1.5">
+                {placeholders.slice(0, 5).map((p, idx) => (
+                  <li key={`${p.blockId}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => openDirectEditor(p.blockId)}
+                      className="text-left text-[var(--text)] underline decoration-dotted underline-offset-4 hover:text-[var(--accent)]"
+                    >
+                      {p.sectionLabel}: <span className="font-code">{p.token}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4 text-xs text-[var(--text-muted)]">
             <p className="font-medium text-[var(--text)]">Keyboard shortcuts</p>
@@ -597,7 +780,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                 <Kbd>E</Kbd>
               </div>
               <div className="flex justify-between">
-                <span>Undo last edit</span>
+                <span>Revert last edit</span>
                 <span><Kbd>⌘</Kbd> <Kbd>Z</Kbd></span>
               </div>
             </div>
@@ -652,7 +835,6 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                     unlocks: [
                       'Full multi-pass phrasing rewrite',
                       'Updated overlap & AI-pattern estimate',
-                      'Unlimited re-runs on this paper',
                     ],
                     amount: 99,
                     onAfterUnlock: () => executeOriginalityPass(),
@@ -680,7 +862,8 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface)] p-4">
           <h3 className="text-sm font-semibold text-[var(--text)]">Paper length</h3>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
-            Current target: <strong className="tabular-nums text-[var(--text)]">{project.target_pages} pages</strong>{' '}
+            Current target:{' '}
+            <strong className="tabular-nums text-[var(--text)]">{project.target_pages} pages</strong>{' '}
             ({project.page_count} compiled).
           </p>
           <Button
@@ -690,7 +873,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
                 itemType: 'extra_page',
                 title: 'Add 1 extra page',
                 description: 'Expands your page budget by +1 page for deeper methodology or results.',
-                unlocks: ['+1 page synthesis capacity', 'Includes recompilation of PDF, Word & LaTeX'],
+                unlocks: ['+1 page budget on this project'],
                 amount: 100,
                 onAfterUnlock: () =>
                   pushToast({ tone: 'success', title: 'Page budget increased by +1 page' }),
@@ -706,14 +889,27 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
 
       {rightTab === 'export' && (
         <div className="space-y-3">
+          {placeholders.length > 0 && (
+            <div className="flex items-start gap-2 rounded-[12px] border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" />
+              <div>
+                <p className="font-semibold text-[var(--warning)]">
+                  {placeholders.length} value{placeholders.length === 1 ? '' : 's'} still need your input
+                </p>
+                <p className="mt-0.5 text-[var(--text-muted)]">
+                  Fill in bracketed placeholders before your final submission.
+                </p>
+              </div>
+            </div>
+          )}
+
           {!project.is_paid && (
             <div className="rounded-[12px] border border-[var(--accent)]/30 bg-[var(--accent-soft)] p-4">
               <p className="text-sm font-semibold text-[var(--text)]">
                 Unlock clean PDF, Word &amp; LaTeX
               </p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Your preview is watermarked. One payment unlocks all three formats forever for this
-                paper.
+                Your preview is watermarked. One payment unlocks all three formats for this paper.
               </p>
               <Button onClick={() => openBaseUnlockModal()} className="mt-3 w-full" size="sm">
                 Unlock full paper — ₹199
@@ -779,8 +975,11 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
             Practice 30 likely examiner questions generated from your paper and code, study the
             60-second cheat-sheet, and get live feedback on your answers.
           </p>
-          <Link href={`/viva/${project.id}`} className="mt-4 block">
-            <Button className="w-full">Open Viva prep</Button>
+          <Link
+            href={`/viva/${project.id}`}
+            className={buttonClasses({ className: 'mt-4 w-full' })}
+          >
+            Open Viva prep
           </Link>
         </div>
       )}
@@ -834,21 +1033,21 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      {/* Studio header */}
+      {/* Studio header — compact on phones so nothing overflows */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <Link
             href="/dashboard"
             aria-label="Back to dashboard"
-            className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-[8px] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+            className="flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-[8px] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-subtle)]"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
             <h1 className="truncate text-sm font-semibold text-[var(--text)]">{project.title}</h1>
             <p className="truncate text-xs text-[var(--text-muted)]">
-              {tpl.short_name} • {project.page_count || project.target_pages} pages •{' '}
-              {project.is_paid ? 'Full export unlocked' : 'Preview'}
+              {tpl.short_name} • {project.page_count || project.target_pages} pages
+              {placeholders.length > 0 ? ` • ${placeholders.length} to fill` : ''}
             </p>
           </div>
         </div>
@@ -888,11 +1087,28 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => setCmdOpen(true)}
+            onClick={() => {
+              setCmdQuery('');
+              setCmdIndex(0);
+              setCmdOpen(true);
+            }}
             aria-label="Open command menu"
+            className="hidden sm:inline-flex"
           >
             <Command className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">Commands</span>
+          </Button>
+
+          {/* Compact mobile More trigger */}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setMobileSheet('more')}
+            aria-label="More studio actions"
+            className="sm:hidden"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+            <span>More</span>
           </Button>
         </div>
       </header>
@@ -974,7 +1190,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
           className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-[var(--text-muted)]"
         >
           <ShieldCheck className="h-4 w-4" />
-          <span>More</span>
+          <span>Check</span>
         </button>
       </nav>
 
@@ -997,7 +1213,64 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         {renderRightPanel()}
       </Sheet>
 
-      {/* Before / After Diff Dialog */}
+      <Sheet
+        open={mobileSheet === 'more'}
+        onClose={() => setMobileSheet(null)}
+        title="Studio actions"
+        side="bottom"
+      >
+        <div className="space-y-2.5">
+          <Button
+            variant={editMode ? 'primary' : 'secondary'}
+            className="w-full"
+            onClick={() => {
+              setEditMode((v) => !v);
+              setMobileSheet(null);
+            }}
+          >
+            <Crop className="h-4 w-4" />
+            <span>{editMode ? 'Select & edit: On' : 'Turn on Select & edit'}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => {
+              setShowLatex((v) => !v);
+              setMobileSheet(null);
+            }}
+          >
+            <Code className="h-4 w-4" />
+            <span>{showLatex ? 'Show PDF' : 'View LaTeX source'}</span>
+          </Button>
+          <Button
+            variant="secondary"
+            className="w-full"
+            loading={recompiling}
+            onClick={() => {
+              handleRecompile();
+              setMobileSheet(null);
+            }}
+          >
+            <RefreshCw className="h-4 w-4" />
+            <span>Refresh PDF</span>
+          </Button>
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => {
+              setMobileSheet(null);
+              setCmdQuery('');
+              setCmdIndex(0);
+              setCmdOpen(true);
+            }}
+          >
+            <Command className="h-4 w-4" />
+            <span>Command menu</span>
+          </Button>
+        </div>
+      </Sheet>
+
+      {/* Before / After Diff Dialog with word-level highlighting + Keep / Revert */}
       <Dialog
         open={Boolean(pendingDiff)}
         onClose={() => setPendingDiff(null)}
@@ -1005,19 +1278,41 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         description={pendingDiff?.changeSummary}
         maxWidth="max-w-2xl"
       >
-        {pendingDiff && (
+        {pendingDiff && wordDiff && (
           <div className="space-y-4">
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-[12px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3.5">
                 <p className="text-xs font-semibold text-[var(--text-muted)]">Before</p>
-                <p className="mt-2 max-h-56 overflow-y-auto text-xs leading-relaxed text-[var(--text-muted)]">
-                  {pendingDiff.previousText}
+                <p className="mt-2 max-h-60 overflow-y-auto text-xs leading-relaxed text-[var(--text-muted)]">
+                  {wordDiff.beforeTokens.map((tok, i) =>
+                    tok.changed ? (
+                      <span
+                        key={i}
+                        className="rounded bg-red-500/15 px-0.5 text-[var(--danger)] line-through"
+                      >
+                        {tok.text}
+                      </span>
+                    ) : (
+                      <React.Fragment key={i}>{tok.text}</React.Fragment>
+                    )
+                  )}
                 </p>
               </div>
               <div className="rounded-[12px] border border-[var(--accent)]/35 bg-[var(--accent-soft)] p-3.5">
                 <p className="text-xs font-semibold text-[var(--accent)]">After</p>
-                <p className="mt-2 max-h-56 overflow-y-auto text-xs leading-relaxed text-[var(--text)]">
-                  {pendingDiff.updatedText}
+                <p className="mt-2 max-h-60 overflow-y-auto text-xs leading-relaxed text-[var(--text)]">
+                  {wordDiff.afterTokens.map((tok, i) =>
+                    tok.changed ? (
+                      <mark
+                        key={i}
+                        className="rounded bg-emerald-500/20 px-0.5 font-medium text-[var(--text)]"
+                      >
+                        {tok.text}
+                      </mark>
+                    ) : (
+                      <React.Fragment key={i}>{tok.text}</React.Fragment>
+                    )
+                  )}
                 </p>
               </div>
             </div>
@@ -1025,7 +1320,7 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" onClick={() => handleUndoEdit()}>
                 <Undo2 className="h-4 w-4" />
-                <span>Undo</span>
+                <span>Revert</span>
               </Button>
               <Button
                 variant="secondary"
@@ -1045,14 +1340,14 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
               </Button>
               <Button onClick={() => setPendingDiff(null)}>
                 <Check className="h-4 w-4" />
-                <span>Accept</span>
+                <span>Keep</span>
               </Button>
             </div>
           </div>
         )}
       </Dialog>
 
-      {/* Direct Text Editor Dialog */}
+      {/* Direct Text Editor Dialog with placeholder highlighting */}
       <Dialog
         open={Boolean(directEdit)}
         onClose={() => setDirectEdit(null)}
@@ -1062,6 +1357,17 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
       >
         {directEdit && (
           <div className="space-y-4">
+            {Array.from(directEdit.content.matchAll(PLACEHOLDER_REGEX)).length > 0 && (
+              <div className="rounded-[10px] border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed">
+                <p className="mb-1 font-semibold text-[var(--warning)]">
+                  Highlighted placeholders in this section:
+                </p>
+                <p className="line-clamp-3 text-[var(--text-muted)]">
+                  {renderHighlightedText(directEdit.content)}
+                </p>
+              </div>
+            )}
+
             <Textarea
               label="Section text"
               rows={10}
@@ -1080,28 +1386,95 @@ function WorkspaceContent({ projectId }: { projectId: string }) {
         )}
       </Dialog>
 
-      {/* Command Palette */}
+      {/* Pre-export warning if [placeholders] remain */}
+      <Dialog
+        open={Boolean(pendingExportFmt)}
+        onClose={() => setPendingExportFmt(null)}
+        title={`${placeholders.length} ${placeholders.length === 1 ? 'value still needs' : 'values still need'} your input`}
+        description="Your paper contains bracketed placeholders so results are never invented."
+      >
+        <div className="space-y-4">
+          <ul className="max-h-44 space-y-1.5 overflow-y-auto rounded-[10px] border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-xs">
+            {placeholders.slice(0, 8).map((p, idx) => (
+              <li key={idx} className="text-[var(--text)]">
+                <span className="font-medium">{p.sectionLabel}:</span>{' '}
+                <span className="font-code text-[var(--warning)]">{p.token}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const firstBlock = placeholders[0]?.blockId;
+                setPendingExportFmt(null);
+                if (firstBlock) openDirectEditor(firstBlock);
+              }}
+            >
+              Fill them in
+            </Button>
+            <Button
+              onClick={() => {
+                const fmt = pendingExportFmt!;
+                setPendingExportFmt(null);
+                proceedExport(fmt);
+              }}
+            >
+              Download anyway
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* Command Palette with ArrowUp / ArrowDown / Enter */}
       <Dialog open={cmdOpen} onClose={() => setCmdOpen(false)} title="Command menu">
         <div className="space-y-3">
           <input
             autoFocus
             value={cmdQuery}
-            onChange={(e) => setCmdQuery(e.target.value)}
+            onChange={(e) => {
+              setCmdQuery(e.target.value);
+              setCmdIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (commandActions.length === 0) return;
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setCmdIndex((i) => (i + 1) % commandActions.length);
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setCmdIndex((i) => (i - 1 + commandActions.length) % commandActions.length);
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                const target = commandActions[Math.min(cmdIndex, commandActions.length - 1)];
+                target?.action();
+              }
+            }}
             placeholder="Type a command or section name..."
             className="min-h-[42px] w-full rounded-[10px] border border-[var(--border)] bg-[var(--bg)] px-3.5 text-sm outline-none focus:border-[var(--accent)]"
           />
-          <div className="max-h-64 space-y-1 overflow-y-auto">
-            {commandActions.map((cmd, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={cmd.action}
-                className="flex min-h-[40px] w-full items-center justify-between rounded-[8px] px-3 text-left text-sm hover:bg-[var(--surface-subtle)]"
-              >
-                <span>{cmd.label}</span>
-                {cmd.shortcut && <Kbd>{cmd.shortcut}</Kbd>}
-              </button>
-            ))}
+          <div role="listbox" className="max-h-64 space-y-1 overflow-y-auto">
+            {commandActions.map((cmd, idx) => {
+              const selected = idx === Math.min(cmdIndex, commandActions.length - 1);
+              return (
+                <button
+                  key={idx}
+                  role="option"
+                  aria-selected={selected}
+                  type="button"
+                  onMouseEnter={() => setCmdIndex(idx)}
+                  onClick={cmd.action}
+                  className={`flex min-h-[40px] w-full items-center justify-between rounded-[8px] px-3 text-left text-sm transition ${
+                    selected
+                      ? 'bg-[var(--accent-soft)] font-medium text-[var(--accent)]'
+                      : 'hover:bg-[var(--surface-subtle)]'
+                  }`}
+                >
+                  <span>{cmd.label}</span>
+                  {cmd.shortcut && <Kbd>{cmd.shortcut}</Kbd>}
+                </button>
+              );
+            })}
           </div>
         </div>
       </Dialog>
