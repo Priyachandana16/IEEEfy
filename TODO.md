@@ -39,35 +39,35 @@ Details for Priya's items are in `PRIYA_REVIEW_1.md`; the design brief is `PRIYA
 
 ## 4. Frontend — must fix (Priya)
 
-- [ ] Mobile menu is unusable (links render behind the page).
-- [ ] Contact form sends nothing — connect to `POST /api/contact`.
-- [ ] Studio PDF cropped on phones and on first load on laptops → fit-to-width on load and resize; phone toolbar overflows.
-- [ ] pdf.js "same canvas" render error (red "1 Issue" badge, blank thumbnails) → cancel previous render task.
-- [ ] Wizard: section numbers must follow reorder; name new sections ("Section 8").
-- [ ] Viva: team tier after solo purchase → show "Upgrade to team" and handle 402.
+- [x] Mobile menu is unusable (links render behind the page).
+- [x] Contact form sends nothing — connect to `POST /api/contact`.
+- [x] Studio PDF cropped on phones and on first load on laptops → fit-to-width on load and resize; phone toolbar overflows.
+- [x] pdf.js "same canvas" render error (red "1 Issue" badge, blank thumbnails) → cancel previous render task.
+- [x] Wizard: section numbers must follow reorder; name new sections ("Section 8").
+- [x] Viva: team tier after solo purchase → show "Upgrade to team" and handle 402.
 
 ## 5. Frontend — UX refinements (Priya)
 
-- [ ] ⌘K menu: arrow keys + Enter to run commands.
-- [ ] Before/after review: highlight changed words; rename Accept/Undo to Keep/Revert.
-- [ ] Edit popover clipped on the right edge.
-- [ ] Wizard validation: scroll to and highlight the empty field.
-- [ ] Thumbnails: skeleton while loading, sharp rendering, caching.
-- [ ] Duplicate: show "(Copy)" on the card.
-- [ ] Viva generation: staged progress instead of greyed-out buttons.
-- [ ] Studio right-panel tabs wrap onto two rows at laptop widths.
-- [ ] Accessibility: no buttons inside links; keyboard + screen-reader pass.
-- [ ] Per-page browser titles (and paper title in the Studio).
-- [ ] No "signed-in" flash from old local data when Supabase is on.
-- [ ] Highlight `[placeholders]` in the Studio and warn before export ("3 values still need your input").
+- [x] ⌘K menu: arrow keys + Enter to run commands.
+- [x] Before/after review: highlight changed words; rename Accept/Undo to Keep/Revert.
+- [x] Edit popover clipped on the right edge.
+- [x] Wizard validation: scroll to and highlight the empty field.
+- [x] Thumbnails: skeleton while loading, sharp rendering, caching.
+- [x] Duplicate: show "(Copy)" on the card.
+- [x] Viva generation: staged progress instead of greyed-out buttons.
+- [x] Studio right-panel tabs wrap onto two rows at laptop widths.
+- [x] Accessibility: no buttons inside links; keyboard + screen-reader pass.
+- [x] Per-page browser titles (and paper title in the Studio).
+- [x] No "signed-in" flash from old local data when Supabase is on.
+- [x] Highlight `[placeholders]` in the Studio and warn before export ("3 values still need your input").
 
 ## 6. Frontend — polish & content (Priya)
 
-- [ ] Generic onboarding placeholder (not "Priya Chandana").
-- [ ] PDF previews on the wizard's template step.
-- [ ] Receipts: paper name per row + downloadable (GST) invoice.
-- [ ] Hide "Secured by Razorpay" in test mode.
-- [ ] Don't re-run onboarding for returning users (local mode).
+- [x] Generic onboarding placeholder (not "Priya Chandana").
+- [x] PDF previews on the wizard's template step.
+- [x] Receipts: paper name per row + downloadable (GST) invoice.
+- [x] Hide "Secured by Razorpay" in test mode.
+- [x] Don't re-run onboarding for returning users (local mode).
 - [ ] Update copy to match Yash's decisions (scores, free tier, re-runs, GST, 24-hour reply promise).
 
 ## 7. Features from the product plan still to build or finish
