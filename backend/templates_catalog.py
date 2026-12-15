@@ -1,6 +1,7 @@
 """
 Catalog of 10 authentic academic publication templates and LaTeX builders.
 """
+import re
 from typing import Dict, Any, List
 
 TEMPLATES: List[Dict[str, Any]] = [
@@ -143,25 +144,26 @@ def get_template(template_id: str) -> Dict[str, Any]:
     return TEMPLATE_BY_ID.get(template_id, TEMPLATES[0])
 
 
+_LATEX_ESCAPES = {
+    "\\": r"\textbackslash{}",
+    "&": r"\&",
+    "%": r"\%",
+    "$": r"\$",
+    "#": r"\#",
+    "_": r"\_",
+    "{": r"\{",
+    "}": r"\}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+_LATEX_ESCAPE_RE = re.compile("|".join(re.escape(k) for k in _LATEX_ESCAPES))
+
+
 def escape_latex(text: str) -> str:
+    # Single pass, so the braces in \textbackslash{} are not escaped again.
     if not text:
         return ""
-    replacements = [
-        ("\\", "\\textbackslash{}"),
-        ("&", "\\&"),
-        ("%", "\\%"),
-        ("$", "\\$"),
-        ("#", "\\#"),
-        ("_", "\\_"),
-        ("{", "\\{"),
-        ("}", "\\}"),
-        ("~", "\\textasciitilde{}"),
-        ("^", "\\textasciicircum{}"),
-    ]
-    out = text
-    for k, v in replacements:
-        out = out.replace(k, v)
-    return out
+    return _LATEX_ESCAPE_RE.sub(lambda m: _LATEX_ESCAPES[m.group(0)], text)
 
 
 def build_latex_document(
@@ -213,7 +215,8 @@ def build_latex_document(
 
     for idx, sec in enumerate(sections):
         block_id = sec.get("block_id", f"blk_sec_{idx + 1}")
-        heading = escape_latex(sec.get("heading", f"Section {idx + 1}"))
+        # \\section numbers itself, so drop a leading "I." / "2." from the heading.
+        heading = escape_latex(re.sub(r"^([IVXLC]+|\d+(\.\d+)*)\.?\s+", "", sec.get("heading", f"Section {idx + 1}")))
         content = sec.get("content", "")
         lines.append(f"% IEEEFY_BLOCK:{block_id}")
         lines.append(f"\\section{{{heading}}}")
@@ -231,7 +234,8 @@ def build_latex_document(
         for fig in fig_by_slot.get(idx, []):
             fig_id = fig.get("id", f"fig_{idx+1}")
             fig_path = fig.get("filename", f"{fig_id}.png")
-            caption = escape_latex(fig.get("caption", "System illustration."))
+            # \\caption adds "Fig. N:" itself, so drop a leading "Fig. 1." from the caption.
+            caption = escape_latex(re.sub(r"^(Fig\.?|Figure)\s*\d+[.:]?\s*", "", fig.get("caption", "System illustration."), flags=re.I))
             lines.extend([
                 f"% IEEEFY_BLOCK:blk_{fig_id}",
                 "\\begin{figure}[htbp]",

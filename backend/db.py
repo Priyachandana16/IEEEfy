@@ -1,5 +1,8 @@
 """
-SQLite persistence layer for IEEEfy (mirrors Supabase PostgreSQL schema).
+Persistence layer for IEEEfy.
+
+Uses Supabase (see supabase_db.py) when SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY
+are set, otherwise falls back to a local SQLite file (ieeefy.db).
 """
 import json
 import os
@@ -10,6 +13,7 @@ from typing import Any, Dict, List, Optional
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "ieeefy.db")
 STORAGE_DIR = os.path.join(os.path.dirname(__file__), "storage")
+os.makedirs(STORAGE_DIR, exist_ok=True)
 
 
 def get_conn() -> sqlite3.Connection:
@@ -89,6 +93,16 @@ def init_db() -> None:
             amount_inr INTEGER,
             item_type TEXT,
             status TEXT DEFAULT 'pending',
+            created_at TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS contact_messages (
+            id TEXT PRIMARY KEY,
+            user_id TEXT,
+            name TEXT,
+            email TEXT NOT NULL,
+            message TEXT NOT NULL,
+            status TEXT DEFAULT 'new',
             created_at TEXT
         );
 
@@ -369,6 +383,19 @@ def update_transaction_by_order(order_id: str, payment_id: str, status: str) -> 
     return dict(row) if row else None
 
 
+def save_contact_message(data: Dict[str, Any]) -> Dict[str, Any]:
+    conn = get_conn()
+    mid = str(uuid.uuid4())
+    now = _now()
+    conn.execute(
+        "INSERT INTO contact_messages (id, user_id, name, email, message, status, created_at) VALUES (?, ?, ?, ?, ?, 'new', ?)",
+        (mid, data.get("user_id"), data.get("name", ""), data["email"], data["message"], now),
+    )
+    conn.commit()
+    conn.close()
+    return {"id": mid, **data, "status": "new", "created_at": now}
+
+
 def save_institution_inquiry(data: Dict[str, Any]) -> Dict[str, Any]:
     conn = get_conn()
     iid = str(uuid.uuid4())
@@ -392,3 +419,49 @@ def save_institution_inquiry(data: Dict[str, Any]) -> Dict[str, Any]:
     conn.close()
     return {"id": iid, **data, "status": "received", "created_at": now}
 
+
+
+# ─── Backend selection ───────────────────────────────────────────────────────
+# Each public function below dispatches to Supabase when it is configured,
+# otherwise to the SQLite implementation above. Checked per call, so the
+# .env loaded by main.py is always respected.
+import functools  # noqa: E402
+
+import supabase_db  # noqa: E402
+
+_PUBLIC = [
+    "init_db",
+    "delete_project",
+    "list_transactions",
+    "upsert_profile",
+    "create_project",
+    "get_project",
+    "list_projects",
+    "update_project",
+    "add_visual_edit",
+    "list_visual_edits",
+    "create_transaction",
+    "update_transaction_by_order",
+    "save_institution_inquiry",
+    "save_contact_message",
+]
+
+
+def _make_dispatch(name: str):
+    sqlite_fn = globals()[name]
+
+    @functools.wraps(sqlite_fn)
+    def dispatch(*args, **kwargs):
+        if supabase_db.is_configured():
+            return getattr(supabase_db, name)(*args, **kwargs)
+        return sqlite_fn(*args, **kwargs)
+
+    return dispatch
+
+
+for _name in _PUBLIC:
+    globals()[_name] = _make_dispatch(_name)
+
+
+def backend_name() -> str:
+    return "supabase" if supabase_db.is_configured() else "sqlite"

@@ -40,14 +40,37 @@ from templates_catalog import build_latex_document, get_template
 class TrackedParagraph(Paragraph):
     """Paragraph flowable that records its rendered bounding box in normalized coordinates."""
 
-    def __init__(self, text: str, style: ParagraphStyle, block_id: str, label: str, tracker: List[Dict[str, Any]]):
-        super().__init__(text, style)
+    def __init__(
+        self,
+        text: Optional[str],
+        style: ParagraphStyle,
+        block_id: str = "",
+        label: str = "",
+        tracker: Optional[List[Dict[str, Any]]] = None,
+        **kwargs: Any,
+    ):
+        # ReportLab's Paragraph.split() re-instantiates the class as
+        # cls(None, style, bulletText=..., frags=...), so accept and forward those kwargs.
+        super().__init__(text, style, **kwargs)
         self.block_id = block_id
         self.label = label
         self.tracker = tracker
 
+    def split(self, availWidth, availHeight):
+        parts = super().split(availWidth, availHeight)
+        # Pieces of a paragraph that flows across columns/pages keep the same block id,
+        # so each piece is recorded in the source map.
+        for part in parts:
+            if isinstance(part, TrackedParagraph):
+                part.block_id = self.block_id
+                part.label = self.label
+                part.tracker = self.tracker
+        return parts
+
     def drawOn(self, canv, x, y, _sW=0):
         super().drawOn(canv, x, y, _sW)
+        if self.tracker is None:
+            return
         page_w, page_h = LETTER
         page_num = canv.getPageNumber()
         # ReportLab origin is bottom-left; convert to top-left normalized [0, 1]
@@ -89,10 +112,15 @@ class TrackedImage(RLImage):
 
 
 def _merge_source_map(raw_boxes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Merges multi-fragment boxes for the same (block_id, page) into clean bounding regions."""
-    grouped: Dict[Tuple[str, int], Dict[str, Any]] = {}
+    """Merges multi-fragment boxes for the same (block_id, page, column) into clean bounding regions.
+
+    Grouping by column (the fragment's left edge) keeps a section that flows from the left
+    column into the right column as two boxes, instead of one page-wide box that would
+    swallow neighbouring sections in the snipping tool.
+    """
+    grouped: Dict[Tuple[str, int, float], Dict[str, Any]] = {}
     for b in raw_boxes:
-        key = (b["block_id"], b["page"])
+        key = (b["block_id"], b["page"], round(b["x"], 2))
         if key not in grouped:
             grouped[key] = dict(b)
         else:
@@ -380,6 +408,29 @@ def compile_pdf_reportlab(
     }
 
 
+def _clean_sections(sections: List[Any]) -> List[Dict[str, Any]]:
+    """Drop malformed sections and remove the heading when the AI repeats it as the
+    first line of the body (otherwise it is printed twice in PDF/DOCX/LaTeX)."""
+    import re
+
+    cleaned: List[Dict[str, Any]] = []
+    for sec in sections or []:
+        if not isinstance(sec, dict):
+            continue
+        sec = dict(sec)
+        heading = (sec.get("heading") or "").strip()
+        content = (sec.get("content") or "").lstrip()
+        if heading:
+            bare = re.sub(r"^([IVXLC]+|\d+(\.\d+)*)\.?\s+", "", heading)
+            first, _, rest = content.partition("\n")
+            first_norm = re.sub(r"[#*\s:.]+$", "", first.strip().lstrip("#* ").strip())
+            if first_norm and first_norm.lower() in {heading.lower().rstrip(":."), bare.lower().rstrip(":.")}:
+                content = rest.lstrip()
+        sec["content"] = content
+        cleaned.append(sec)
+    return cleaned
+
+
 def compile_project_outputs(
     project_dir: str,
     project_data: Dict[str, Any],
@@ -395,7 +446,7 @@ def compile_project_outputs(
     authors = project_data.get("authors", "Author Name, Department of Engineering")
     abstract = project_data.get("abstract", "")
     keywords = project_data.get("keywords", [])
-    sections = project_data.get("sections", [])
+    sections = _clean_sections(project_data.get("sections", []))
     figures = project_data.get("figures", [])
     references = project_data.get("references", [])
 

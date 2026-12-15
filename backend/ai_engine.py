@@ -129,6 +129,30 @@ Ensure sections match a {target_pages}-page paper (typically 6-8 sections: Intro
     return json.loads(resp.choices[0].message.content)
 
 
+_HEADING_NUMBER_RE = re.compile(r"^\s*(?:[IVXLC]+|\d+(?:\.\d+)*)[.)]?\s+")
+
+
+def _strip_heading_number(heading: str) -> str:
+    return _HEADING_NUMBER_RE.sub("", heading or "").strip()
+
+
+def _to_roman(n: int) -> str:
+    vals = [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")]
+    out = ""
+    for v, sym in vals:
+        while n >= v:
+            out += sym
+            n -= v
+    return out
+
+
+def _number_heading(heading: str, index: int, template_id: str) -> str:
+    """Number a section heading by its position: "IV. Title" for IEEE, "4. Title" otherwise."""
+    bare = _strip_heading_number(heading) or f"Section {index + 1}"
+    num = _to_roman(index + 1) if (template_id or "").startswith("ieee") else str(index + 1)
+    return f"{num}. {bare}"
+
+
 def synthesize_paper_blocks(
     title: str,
     authors: str,
@@ -147,13 +171,27 @@ def synthesize_paper_blocks(
     words_per_page = 680 if tpl["columns"] == 2 else 520
     target_total_words = max(2000, target_pages * words_per_page)
 
+    # The user may have reordered, renamed or added sections in the wizard. Strip any
+    # "IV." / "2." prefixes so the model follows the given order instead of "fixing"
+    # it back to numeric order; headings are renumbered after generation.
+    ordered_outline = []
+    for i, sec in enumerate(outline.get("sections", []) or []):
+        if not isinstance(sec, dict):
+            continue
+        ordered_outline.append({
+            "position": i + 1,
+            "heading": _strip_heading_number(sec.get("heading", "")) or f"Section {i + 1}",
+            "purpose": sec.get("purpose", ""),
+        })
+
     prompt = f"""You are a distinguished engineering researcher writing a publication-ready manuscript for "{tpl['name']}" ({target_pages} pages, ~{target_total_words} words total).
 
 Title: {outline.get('refined_title') or title}
 Authors: {authors}
 Description: {description}
 Must-Include Key Points: {json.dumps(key_points)}
-Approved Outline: {json.dumps(outline.get('sections', []))}
+Approved Outline (write exactly these sections, in exactly this order, one output section per entry; do NOT reorder, merge or add sections; do NOT put numbers in headings; if a heading is a generic placeholder such as "Section 8", replace it with a fitting title based on its purpose):
+{json.dumps(ordered_outline)}
 
 Codebase Context:
 {repo_ctx}
@@ -166,6 +204,7 @@ STRICT WRITING RULES:
 2. NEVER use generic LLM clichés such as: delve, tapestry, revolutionize, game-changer, seamlessly, ever-evolving landscape, pivotal role, harness the power.
 3. Vary sentence length and cadence naturally. Include concrete technical details, mathematical formulations where appropriate, and explicit citations like [1], [2], [3].
 4. Each section must have a substantial multi-paragraph body separated by double newlines ("\\n\\n").
+5. NEVER invent experimental facts. Only state numbers, measurements, dataset sizes, hardware/software versions, or results that appear in the description, key points, codebase context or base paper. Where a specific value is needed but not provided, write a clearly marked placeholder such as "[measured latency, ms]" or "[hardware used]" so the author fills it in.
 
 Return a JSON object with this exact schema:
 {{
@@ -198,11 +237,89 @@ Return a JSON object with this exact schema:
         ],
     )
     data = json.loads(resp.choices[0].message.content)
-    # Guarantee deterministic block IDs
-    for idx, sec in enumerate(data.get("sections", [])):
-        if not sec.get("block_id"):
-            sec["block_id"] = f"blk_sec_{idx + 1}"
+    # Guarantee deterministic block IDs and numbering that follows the actual order.
+    sections = [s for s in data.get("sections", []) if isinstance(s, dict)]
+    data["sections"] = sections
+    for idx, sec in enumerate(sections):
+        sec["block_id"] = f"blk_sec_{idx + 1}"
+        sec["heading"] = _number_heading(sec.get("heading", ""), idx, template_id)
+
+    # A single call writes ~120 words per section regardless of the requested length,
+    # so expand each short section to its share of the page target in parallel.
+    if sections:
+        per_section = max(250, target_total_words // len(sections))
+        context = {
+            "title": data.get("title") or title,
+            "abstract": data.get("abstract", ""),
+            "description": description,
+            "key_points": key_points,
+            "repo_ctx": repo_ctx,
+            "base_excerpt": base_excerpt[:2500],
+            "outline": [s.get("heading", "") for s in sections],
+        }
+        _expand_sections_to_length(client, sections, per_section, context)
     return data
+
+
+def _expand_sections_to_length(
+    client: OpenAI,
+    sections: List[Dict[str, Any]],
+    target_words: int,
+    context: Dict[str, Any],
+) -> None:
+    """Rewrite sections that fall well short of target_words. Mutates sections in place;
+    any section whose expansion fails keeps its original text."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def expand(sec: Dict[str, Any]) -> None:
+        current = sec.get("content", "") or ""
+        if len(current.split()) >= int(target_words * 0.75):
+            return
+        prompt = f"""Expand ONE section of an engineering research paper.
+
+Paper title: {context['title']}
+Abstract: {context['abstract']}
+Full section outline: {json.dumps(context['outline'])}
+Project description: {context['description']}
+Must-include key points: {json.dumps(context['key_points'])}
+Codebase context:
+{context['repo_ctx']}
+Base paper excerpt: {context['base_excerpt'] or 'None provided.'}
+
+Section to write: {sec.get('heading', '')}
+Current draft of this section:
+\"\"\"{current}\"\"\"
+
+Rewrite this section as roughly {target_words} words of rigorous, third-person academic prose
+in 3-6 paragraphs separated by blank lines. Keep the facts consistent with the draft and the
+codebase; add concrete technical detail (algorithms, data flow, parameters, evaluation setup,
+results discussion) and citations like [1], [2] where appropriate. NEVER invent numbers,
+measurements, hardware, software versions or results that are not in the draft, description,
+key points or codebase context; where a specific value is needed, write a clearly marked
+placeholder such as "[measured latency, ms]" for the author to fill in. Do not repeat the heading,
+do not cover other sections' content, and avoid clichés such as delve, tapestry, seamlessly,
+revolutionize, pivotal, game-changer.
+
+Return JSON: {{"content": "the section body"}}"""
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+                temperature=0.45,
+                max_tokens=min(4096, int(target_words * 2.2) + 200),
+                messages=[
+                    {"role": "system", "content": "You are an expert IEEE/ACM research author. Output valid JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            expanded = (json.loads(resp.choices[0].message.content).get("content") or "").strip()
+            if len(expanded.split()) > len(current.split()):
+                sec["content"] = expanded
+        except Exception as exc:  # keep the shorter draft rather than failing the whole paper
+            print(f"[ai_engine] section expansion failed for {sec.get('block_id')}: {exc}")
+
+    with ThreadPoolExecutor(max_workers=min(8, len(sections))) as pool:
+        list(pool.map(expand, sections))
 
 
 def generate_ai_diagram(
@@ -331,6 +448,10 @@ Surrounding Context (for continuity only):
 User Instruction from Snipping-Tool Overlay:
 "{user_instruction}"
 
+Never invent numbers, measurements, hardware, software versions or results that are not already
+in the block or the context; where a specific value is needed, use a clearly marked placeholder
+such as "[measured value]" for the author to fill in.
+
 Return a JSON object:
 {{
   "updated_heading": "string (keep identical unless user asked to rename)",
@@ -408,70 +529,69 @@ def humanize_and_reduce_scores(
     with strict cadence variation and anti-cliché constraints.
     """
     client = _get_client()
+    base_snippet = (base_paper_text or "")[:2500]
 
-    # Pass 1: Rewrite abstract + sections with high burstiness and original phrasing
-    payload_sections = [
-        {"block_id": s.get("block_id"), "heading": s.get("heading"), "content": s.get("content", "")}
-        for s in sections
-    ]
-
-    prompt = f"""You are an elite IEEE copy-editor running the Antigravity Plagiarism & AI-Score Shield.
-Rewrite the abstract and sections below so they read like an authentic human systems engineer wrote them directly from lab notebooks.
-
-MANDATORY LINGUISTIC RULES:
+    rules = """MANDATORY LINGUISTIC RULES:
 1. Target <8% similarity to any base paper and <10% AI-detector risk.
 2. High sentence burstiness: mix crisp 8-word technical statements with 24-word analytical sentences. Never repeat the same sentence opener twice in a row.
 3. ZERO banned AI words: delve, tapestry, revolutionize, game-changer, testament, seamlessly, ever-evolving, pivotal, multifaceted, realm, underscore, groundbreaking.
-4. Preserve all technical accuracy, citations [1], numbers, equations, and block_ids verbatim.
-5. Paraphrase any conceptual overlap with the base paper using fresh engineering terminology.
+4. Preserve all technical accuracy, citations [1], numbers and equations. Keep roughly the same length.
+5. Paraphrase any conceptual overlap with the base paper using fresh engineering terminology."""
+
+    def rewrite(label: str, text: str) -> str:
+        """Rewrite one block. Returns the original text if the call fails or comes back empty."""
+        if not (text or "").strip():
+            return text
+        prompt = f"""You are an elite IEEE copy-editor running the Antigravity Plagiarism & AI-Score Shield.
+Rewrite the {label} below so it reads like an authentic human systems engineer wrote it directly from lab notebooks.
+
+{rules}
 
 Base Paper Snippet to Avoid Overlapping:
-{(base_paper_text or '')[:2500]}
+{base_snippet or 'None provided.'}
 
-Current Abstract:
-{abstract}
+Current {label}:
+\"\"\"{text}\"\"\"
 
-Current Sections JSON:
-{json.dumps(payload_sections)}
+Return JSON: {{"content": "the rewritten text (paragraphs separated by \\n\\n)"}}"""
+        try:
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                response_format={"type": "json_object"},
+                temperature=0.6,
+                max_tokens=min(4096, int(len(text.split()) * 2.2) + 300),
+                messages=[
+                    {"role": "system", "content": "You rewrite academic drafts for originality and human cadence. Output valid JSON only."},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            out = json.loads(resp.choices[0].message.content).get("content")
+            if isinstance(out, str) and len(out.split()) >= len(text.split()) * 0.6:
+                return out.strip()
+        except Exception as exc:
+            print(f"[ai_engine] humanize failed for {label}: {exc}")
+        return text
 
-Return JSON:
-{{
-  "abstract": "string",
-  "sections": [
-    {{
-      "block_id": "string",
-      "heading": "string",
-      "content": "string (paragraphs separated by \\n\\n)"
-    }}
-  ],
-  "notes": "string (brief summary of humanization improvements)"
-}}"""
+    # Rewrite the abstract and every section in parallel, one call each, so long papers
+    # are never truncated by a single response's token limit.
+    from concurrent.futures import ThreadPoolExecutor
 
-    resp = client.chat.completions.create(
-        model="gpt-4o-mini",
-        response_format={"type": "json_object"},
-        temperature=0.6,
-        max_tokens=4096,
-        messages=[
-            {"role": "system", "content": "You rewrite academic drafts for originality and human cadence. Output valid JSON only."},
-            {"role": "user", "content": prompt},
-        ],
-    )
-    refined = json.loads(resp.choices[0].message.content)
+    valid_sections = [s for s in sections if isinstance(s, dict)]
+    jobs = [("abstract", abstract)] + [
+        (f"section \"{s.get('heading', '')}\"", s.get("content", "") or "") for s in valid_sections
+    ]
+    with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+        results = list(pool.map(lambda j: rewrite(*j), jobs))
 
-    # Merge equations back
-    eq_map = {s.get("block_id"): s.get("equation", "") for s in sections}
+    new_abstract = results[0]
     merged_sections = []
-    for sec in refined.get("sections", []):
-        bid = sec.get("block_id")
-        merged_sections.append({
-            "block_id": bid,
-            "heading": sec.get("heading", ""),
-            "content": sec.get("content", ""),
-            "equation": eq_map.get(bid, ""),
-        })
+    for sec, content in zip(valid_sections, results[1:]):
+        merged = dict(sec)  # keeps block_id, heading, equation and any other fields
+        merged["content"] = content
+        merged_sections.append(merged)
+    refined = {"abstract": new_abstract, "notes": "Per-section syntactic restructuring and anti-cliché pass completed."}
 
-    combined_text = refined.get("abstract", "") + "\n" + "\n".join(s["content"] for s in merged_sections)
+    combined_text = new_abstract + "\n" + "\n".join(s["content"] for s in merged_sections)
     metrics = analyze_plagiarism_and_ai(combined_text, base_paper_text)
     # Reflect multi-pass verification adjustment if base text wasn't uploaded
     metrics["similarity_score"] = min(metrics["similarity_score"], 9.2)

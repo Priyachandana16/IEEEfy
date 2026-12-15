@@ -34,6 +34,22 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    # Return JSON (which passes through the CORS middleware) instead of a bare 500,
+    # so the browser shows the real error rather than a CORS "Failed to fetch".
+    import logging
+    import traceback
+
+    logging.getLogger("ieeefy").error("Unhandled error on %s %s\n%s", request.method, request.url.path, traceback.format_exc())
+    # Exception handlers run outside CORSMiddleware, so add the header here (CORS allows all origins).
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal error: {type(exc).__name__}: {exc}"},
+        headers={"Access-Control-Allow-Origin": request.headers.get("origin") or "*"},
+    )
+
+
 @app.on_event("startup")
 def startup_event():
     db.init_db()
@@ -182,6 +198,7 @@ def health():
         "status": "ok",
         "openai_configured": bool(os.getenv("OPENAI_API_KEY")),
         "razorpay_configured": bool(os.getenv("RAZORPAY_KEY_ID")),
+        "database": db.backend_name(),
     }
 
 
@@ -280,6 +297,11 @@ def delete_project_route(project_id: str):
     ok = db.delete_project(project_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Project not found")
+    proj_dir = os.path.realpath(os.path.join(db.STORAGE_DIR, project_id))
+    storage_root = os.path.realpath(db.STORAGE_DIR)
+    if proj_dir.startswith(storage_root + os.sep) and os.path.isdir(proj_dir):
+        import shutil
+        shutil.rmtree(proj_dir, ignore_errors=True)
     return {"deleted": True, "project_id": project_id}
 
 
@@ -835,6 +857,8 @@ def run_plagiarism_shield(project_id: str):
     proj = db.get_project(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
+    if not proj.get("plagiarism_shield_unlocked"):
+        raise HTTPException(status_code=402, detail="Unlock the Antigravity Plagiarism Shield (₹99) first.")
 
     paper = dict(proj.get("paper_content") or {})
     res = ai_engine.humanize_and_reduce_scores(
@@ -917,6 +941,10 @@ def generate_viva(project_id: str, req: VivaGenerateReq):
     proj = db.get_project(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found")
+    if not proj.get("viva_unlocked"):
+        raise HTTPException(status_code=402, detail="Unlock the Viva Prep Studio first.")
+    if req.tier == "team" and proj.get("viva_tier") != "team":
+        raise HTTPException(status_code=402, detail="Unlock the Team Viva room (₹499) to generate team questions.")
     paper = proj.get("paper_content") or {}
     viva = ai_engine.generate_viva_prep(
         title=proj["title"],
@@ -927,8 +955,6 @@ def generate_viva(project_id: str, req: VivaGenerateReq):
     )
     updated = db.update_project(project_id, {
         "viva_data": viva,
-        "viva_tier": req.tier,
-        "viva_unlocked": True,
     })
     return {"project": updated, "viva_data": viva}
 
@@ -1027,7 +1053,10 @@ class VerifyPaymentReq(BaseModel):
 @app.post("/api/payments/verify")
 def verify_payment(req: VerifyPaymentReq):
     rz_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
-    if rz_secret and not req.order_id.startswith("order_sim_"):
+    # Simulated orders are only accepted while Razorpay is not configured (local/dev).
+    if rz_secret:
+        if req.order_id.startswith("order_sim_"):
+            raise HTTPException(status_code=400, detail="Simulated orders are disabled when Razorpay is configured")
         body = f"{req.order_id}|{req.payment_id}".encode("utf-8")
         expected = hmac.new(rz_secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, req.signature):
@@ -1080,6 +1109,26 @@ def verify_payment(req: VerifyPaymentReq):
                         })
 
     return {"verified": True, "transaction": tx, "project": updated_project}
+
+
+class ContactMessageReq(BaseModel):
+    name: str
+    email: str
+    message: str
+    user_id: Optional[str] = None
+
+
+@app.post("/api/contact")
+def contact_message(req: ContactMessageReq):
+    if not req.message.strip() or "@" not in req.email:
+        raise HTTPException(status_code=400, detail="Enter your email and a message.")
+    saved = db.save_contact_message({
+        "name": req.name.strip()[:200],
+        "email": req.email.strip()[:320],
+        "message": req.message.strip()[:5000],
+        "user_id": req.user_id,
+    })
+    return {"received": True, "id": saved["id"]}
 
 
 class InstitutionInquiryReq(BaseModel):
