@@ -8,8 +8,6 @@ import {
   buttonClasses,
 } from './buttonStyles';
 
-export { buttonClasses };
-
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: Size;
