@@ -79,8 +79,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (data.session?.user) {
           await syncFromSupabaseUser(data.session.user);
         } else {
-          const local = getStoredProfile();
-          setProfile(local);
+          // Never seed stale localStorage profile when Supabase auth is enabled
+          clearStoredProfile();
+          setProfile(null);
         }
         setLoading(false);
         return;

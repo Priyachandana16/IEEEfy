@@ -81,15 +81,18 @@ function AuthContent() {
         // Local session mode when Supabase env vars are not configured
         const synced = await api.syncProfile({
           email: cleaned,
-          full_name: '',
           role: 'student',
-          institution_name: '',
         });
+        const existingName = (synced.profile.full_name || '').trim();
+        const isReturning = Boolean(existingName && existingName !== 'Researcher');
         setLocalSession({
           ...synced.profile,
-          full_name: '',
-          onboarding_completed: false,
+          full_name: isReturning ? existingName : '',
+          onboarding_completed: isReturning,
         });
+        if (isReturning) {
+          router.push(nextPath);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send sign-in link.');
@@ -160,7 +163,7 @@ function AuthContent() {
                 label="Full name *"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="e.g. Priya Chandana"
+                placeholder="Your full name"
               />
 
               <Input
