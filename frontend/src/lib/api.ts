@@ -240,6 +240,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  sendContact: (payload: {
+    name: string;
+    email: string;
+    message: string;
+    user_id?: string;
+  }) =>
+    request<{ received: boolean; id: string }>('/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
   pdfUrl: (projectId: string, cacheBust?: string | number) =>
     `${API_BASE}/api/projects/${projectId}/export/pdf${cacheBust ? `?v=${cacheBust}` : ''}`,
 
